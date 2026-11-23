@@ -13,7 +13,7 @@ import type {
   VehicleRequestContext,
 } from "../../../types.ts";
 import type { Logger } from "@chargeha/server/lib/Logger";
-import { TeslaApiStrategy } from "./TeslaApiStrategy.ts";
+import { TeslaApiStrategy, WAKE_COOLDOWN_MS } from "./TeslaApiStrategy.ts";
 
 // Rate-limit floor for the free /vehicles probe in the polling path.
 // Caps probes at 1/min/vehicle regardless of controller loop config,
@@ -26,6 +26,18 @@ const ONLINE_CHECK_DEBOUNCE_MS = 60_000;
 // solar commands without a redundant /vehicles probe and fall back to
 // ensureOnline() + one retry if the command errors.
 const COMMAND_ONLINE_FAST_PATH_MS = 30_000;
+
+// Circuit-breaker durations when Tesla rejects requests due to account quota,
+// auth expiry, or rate limiting. Prevents 4s controller loops from hammering
+// Tesla with thousands of failed requests.
+const QUOTA_OR_AUTH_BACKOFF_MS = 15 * 60_000;
+const RATE_LIMIT_BACKOFF_MS = 2 * 60_000;
+
+// After two consecutive online+unplugged vehicle_data fetches (initial + 5 min
+// follow-up), widen the window to 20 min so Tesla's ~12-15 min sleep timer can
+// expire instead of keeping an unplugged car awake indefinitely.
+const MAX_FAST_UNPLUGGED_FETCHES = 2;
+const SLEEP_ALLOWANCE_UNPLUGGED_MS = 20 * 60_000;
 
 type TeslaCachedState = Omit<AdapterVehicleChargeState, "isOnline"> & {
   /** Sensed Tesla AC input current. chargeAmps remains the control target. */
@@ -51,6 +63,10 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
   private lastWakeAtMs = 0;
   private lastOnlineCheckAtMs = 0;
   private lastConfirmedOnlineAtMs: number | null = null;
+  private lastOnlineCheckError: Error | null = null;
+  private apiBlockedUntilMs = 0;
+  private apiBlockedError: Error | null = null;
+  private consecutiveOnlineUnpluggedFetches = 0;
 
   private appearance: TeslaAppearance;
 
@@ -112,15 +128,25 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
     );
 
     const cameOnline = isOnline && !wasOnline;
-    const cacheFresh = this.strategy.isCacheFresh(
-      context,
-      this.getCachedState(),
-      this.lastFetchAtMs,
-    );
+    if (cameOnline || !isOnline || context.forceRefresh) {
+      this.consecutiveOnlineUnpluggedFetches = 0;
+    }
+    const currentCached = this.getCachedState();
+    const sleepAllowanceActive = isOnline &&
+      currentCached !== null &&
+      !currentCached.isPluggedIn &&
+      this.consecutiveOnlineUnpluggedFetches >= MAX_FAST_UNPLUGGED_FETCHES;
+    const cacheFresh = sleepAllowanceActive
+      ? (Date.now() - this.lastFetchAtMs) < SLEEP_ALLOWANCE_UNPLUGGED_MS
+      : this.strategy.isCacheFresh(
+        context,
+        currentCached,
+        this.lastFetchAtMs,
+      );
     const canUseCache = !context.forceRefresh && cacheFresh;
     const wakeReason = this.strategy.shouldWake(
       context,
-      this.getCachedState(),
+      currentCached,
       this.lastWakeAtMs,
     );
 
@@ -233,21 +259,80 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
     return ok;
   }
 
+  private markStoppedInCache(): void {
+    if (!this.cachedState) return;
+    this.cachedState = {
+      ...this.cachedState,
+      isCharging: false,
+      chargePowerKw: 0,
+      chargeAmps: 0,
+      chargeAmpsActual: 0,
+    };
+    this.lastFetchAtMs = 0;
+  }
+
   async stopCharging(ctx: CallContext): Promise<boolean> {
     this.logger.debug(`stopCharging origin=${ctx.origin}`);
-    const ok = await this.executeWithOnline(
-      ctx,
-      () => this.adapter.stopCharging(ctx),
-    );
+    const isAutoController = ctx.origin.startsWith("controller:");
+
+    // A sleeping Tesla is never actively charging. For automatic controller
+    // stop loops (e.g. vacation/mode_stop/vehicle_unavailable), check online
+    // status without waking so we never spend $0.02 waking a sleeping car just
+    // to send charge_stop.
+    if (isAutoController && !this.hasRecentOnlineConfirmation()) {
+      this.throwIfApiBlocked(false);
+      let isOnline = false;
+      try {
+        isOnline = await this.adapter.isVehicleOnline(withSuffix(ctx, "pre"));
+        const now = Date.now();
+        this.lastOnlineCheckAtMs = now;
+        this.lastOnlineCheckError = null;
+        this.clearApiBlock();
+        if (isOnline) {
+          this.markOnlineConfirmed(now);
+        } else {
+          this.clearOnlineConfirmation();
+        }
+      } catch (error) {
+        this.lastOnlineCheckAtMs = Date.now();
+        const err = error instanceof Error ? error : new Error(String(error));
+        this.lastOnlineCheckError = err;
+        this.recordApiError(err);
+        throw error;
+      }
+      if (!isOnline) {
+        this.logger.info(
+          "Vehicle is already offline or asleep — marking stopped without waking",
+        );
+        this.markStoppedInCache();
+        return true;
+      }
+    }
+
+    let ok = false;
+    try {
+      ok = await this.executeWithOnline(
+        ctx,
+        () => this.adapter.stopCharging(ctx),
+        { allowWakeOnRetry: !isAutoController },
+      );
+    } catch (error) {
+      this.recordApiError(error);
+      if (isOfflineOrAsleepError(error)) {
+        this.clearOnlineConfirmation();
+        this.markStoppedInCache();
+        if (isAutoController) {
+          this.logger.info(
+            "stopCharging reported vehicle offline or asleep — treating as stopped",
+          );
+          return true;
+        }
+      }
+      throw error;
+    }
+
     if (ok && this.cachedState) {
-      this.cachedState = {
-        ...this.cachedState,
-        isCharging: false,
-        chargePowerKw: 0,
-        chargeAmps: 0,
-        chargeAmpsActual: 0,
-      };
-      this.lastFetchAtMs = 0;
+      this.markStoppedInCache();
       this.logger.debug("stopCharging accepted — telemetry refresh required");
     } else if (!ok) {
       await this.refreshCacheAfterRejection(withSuffix(ctx, "post-reject"));
@@ -367,6 +452,34 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
     }
   }
 
+  private throwIfApiBlocked(force: boolean): void {
+    if (!force && this.apiBlockedUntilMs > Date.now() && this.apiBlockedError) {
+      throw this.apiBlockedError;
+    }
+  }
+
+  private clearApiBlock(): void {
+    this.apiBlockedUntilMs = 0;
+    this.apiBlockedError = null;
+  }
+
+  private recordApiError(error: unknown): void {
+    const err = error instanceof Error ? error : new Error(String(error));
+    if (isQuotaOrAuthError(error)) {
+      this.apiBlockedUntilMs = Date.now() + QUOTA_OR_AUTH_BACKOFF_MS;
+      this.apiBlockedError = err;
+      this.clearOnlineConfirmation();
+      // Prevent controller from issuing endless vehicle_unavailable:stop calls
+      // every 4s while the Tesla developer account is disabled by quota.
+      this.markStoppedInCache();
+    } else if (isRateLimitError(error)) {
+      this.apiBlockedUntilMs = Date.now() + RATE_LIMIT_BACKOFF_MS;
+      this.apiBlockedError = err;
+    } else if (isOfflineOrAsleepError(error)) {
+      this.clearOnlineConfirmation();
+    }
+  }
+
   private markOnlineConfirmed(now = Date.now()): void {
     this.lastKnownOnline = true;
     this.lastOnlineCheckAtMs = now;
@@ -389,12 +502,19 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
   private async executeWithOnline(
     ctx: CallContext,
     operation: () => Promise<boolean>,
+    options: { allowWakeOnRetry?: boolean } = {},
   ): Promise<boolean> {
+    this.throwIfApiBlocked(false);
     if (!this.hasRecentOnlineConfirmation()) {
       await this.ensureOnline(withSuffix(ctx, "pre"));
-      const ok = await operation();
-      if (ok) this.markOnlineConfirmed();
-      return ok;
+      try {
+        const ok = await operation();
+        if (ok) this.markOnlineConfirmed();
+        return ok;
+      } catch (error) {
+        this.recordApiError(error);
+        throw error;
+      }
     }
 
     try {
@@ -402,35 +522,75 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
       if (ok) this.markOnlineConfirmed();
       return ok;
     } catch (error) {
+      this.recordApiError(error);
+      if (
+        isQuotaOrAuthError(error) ||
+        isRateLimitError(error) ||
+        (options.allowWakeOnRetry === false && isOfflineOrAsleepError(error))
+      ) {
+        throw error;
+      }
       this.logger.debug(
         "Fast-path command failed; verifying online status and retrying once",
         error,
       );
       this.clearOnlineConfirmation();
       await this.ensureOnline(withSuffix(ctx, "pre-retry"));
-      const retriedOk = await operation();
-      if (retriedOk) this.markOnlineConfirmed();
-      return retriedOk;
+      try {
+        const retriedOk = await operation();
+        if (retriedOk) this.markOnlineConfirmed();
+        return retriedOk;
+      } catch (retryError) {
+        this.recordApiError(retryError);
+        throw retryError;
+      }
     }
   }
 
   /** Ensure the vehicle is online before sending a command. Always does a
    *  cheap online check (free) — `lastKnownOnline` can be minutes stale for
    *  dashboard-initiated commands, so we can't trust it. If the check says
-   *  offline, wake and retry. Commands are user-initiated (charge_now,
-   *  dashboard buttons), so there's no wake-cooldown — we pay the wake cost
-   *  when the user asks for action. Throws if wake fails so the caller can
-   *  apply backoff and surface the error. */
+   *  offline, wake and retry. User-initiated commands bypass wake cooldown,
+   *  whereas automatic `controller:` commands respect WAKE_COOLDOWN_MS so a
+   *  power-limit or schedule loop cannot burn $0.02 wakes repeatedly. */
   private async ensureOnline(ctx: CallContext): Promise<void> {
-    const isOnline = await this.adapter.isVehicleOnline(ctx);
+    this.throwIfApiBlocked(false);
+    let isOnline = false;
+    try {
+      isOnline = await this.adapter.isVehicleOnline(ctx);
+      this.lastOnlineCheckAtMs = Date.now();
+      this.lastOnlineCheckError = null;
+      this.clearApiBlock();
+    } catch (error) {
+      this.lastOnlineCheckAtMs = Date.now();
+      const err = error instanceof Error ? error : new Error(String(error));
+      this.lastOnlineCheckError = err;
+      this.recordApiError(err);
+      throw error;
+    }
     if (isOnline) {
       this.markOnlineConfirmed();
       return;
     }
     this.clearOnlineConfirmation();
+    if (
+      ctx.origin.startsWith("controller:") &&
+      this.lastWakeAtMs > 0 &&
+      (Date.now() - this.lastWakeAtMs) < WAKE_COOLDOWN_MS
+    ) {
+      throw new Error(
+        "Wake cooldown active — skipping automatic wake before command",
+      );
+    }
     this.logger.info("Waking vehicle before command");
     this.lastWakeAtMs = Date.now();
-    const woke = await this.adapter.wakeVehicle(withSuffix(ctx, "wake"));
+    let woke = false;
+    try {
+      woke = await this.adapter.wakeVehicle(withSuffix(ctx, "wake"));
+    } catch (error) {
+      this.recordApiError(error);
+      throw error;
+    }
     if (!woke) {
       throw new Error("wakeVehicle rejected by vehicle");
     }
@@ -447,37 +607,65 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
     ctx: CallContext,
     force: boolean,
   ): Promise<boolean> {
+    this.throwIfApiBlocked(force);
     const since = Date.now() - this.lastOnlineCheckAtMs;
     if (!force && since < ONLINE_CHECK_DEBOUNCE_MS) {
+      if (this.lastOnlineCheckError) {
+        throw this.lastOnlineCheckError;
+      }
       this.logger.debug(
         `Online check debounced (${since}ms < ${ONLINE_CHECK_DEBOUNCE_MS}ms)`,
       );
       return this.lastKnownOnline;
     }
-    const isOnline = await this.adapter.isVehicleOnline(ctx);
-    const now = Date.now();
-    this.lastOnlineCheckAtMs = now;
-    if (isOnline) {
-      this.markOnlineConfirmed(now);
-    } else {
-      this.clearOnlineConfirmation();
+    try {
+      const isOnline = await this.adapter.isVehicleOnline(ctx);
+      const now = Date.now();
+      this.lastOnlineCheckAtMs = now;
+      this.lastOnlineCheckError = null;
+      this.clearApiBlock();
+      if (isOnline) {
+        this.markOnlineConfirmed(now);
+      } else {
+        this.clearOnlineConfirmation();
+      }
+      return isOnline;
+    } catch (error) {
+      this.lastOnlineCheckAtMs = Date.now();
+      const err = error instanceof Error ? error : new Error(String(error));
+      this.lastOnlineCheckError = err;
+      this.recordApiError(err);
+      throw error;
     }
-    return isOnline;
   }
 
   /** Fetch vehicle data from the adapter and update the cache ($0.002). */
   private async fetchAndCache(
     ctx: CallContext,
   ): Promise<AdapterVehicleChargeState | null> {
-    const state = await this.adapter.getChargeState(ctx);
+    this.throwIfApiBlocked(false);
+    let state: AdapterVehicleChargeState;
+    try {
+      state = await this.adapter.getChargeState(ctx);
+      this.clearApiBlock();
+    } catch (error) {
+      this.recordApiError(error);
+      throw error;
+    }
     state.lastUpdated = new Date().toISOString();
 
     const now = Date.now();
     this.lastFetchAtMs = now;
     if (state.isOnline) {
       this.markOnlineConfirmed(now);
+      if (!state.isPluggedIn) {
+        this.consecutiveOnlineUnpluggedFetches++;
+      } else {
+        this.consecutiveOnlineUnpluggedFetches = 0;
+      }
     } else {
       this.clearOnlineConfirmation();
+      this.consecutiveOnlineUnpluggedFetches = 0;
     }
     const { isOnline: _isOnline, ...rest } = state;
     this.cachedState = rest;
@@ -498,10 +686,18 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
   private async wakeAndFetch(
     ctx: CallContext,
   ): Promise<AdapterVehicleChargeState | null> {
+    this.throwIfApiBlocked(false);
     this.logger.info("Waking vehicle");
     this.lastWakeAtMs = Date.now();
 
-    const woke = await this.adapter.wakeVehicle(ctx);
+    let woke = false;
+    try {
+      woke = await this.adapter.wakeVehicle(ctx);
+      this.clearApiBlock();
+    } catch (error) {
+      this.recordApiError(error);
+      throw error;
+    }
     if (!woke) {
       this.logger.warn("Wake failed");
       return null;
@@ -510,6 +706,41 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
     this.markOnlineConfirmed();
     return this.fetchAndCache(withSuffix(ctx, "request_vehicle_data"));
   }
+}
+
+function getStatusCode(error: unknown): number | null {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "statusCode" in error &&
+    typeof (error as { statusCode: unknown }).statusCode === "number"
+  ) {
+    return (error as { statusCode: number }).statusCode;
+  }
+  return null;
+}
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function isQuotaOrAuthError(error: unknown): boolean {
+  const status = getStatusCode(error);
+  if (status === 401 || status === 403) return true;
+  return /EXCEEDED_LIMIT|account disabled|billing limit|authentication expired|rejected the request/i
+    .test(getErrorMessage(error));
+}
+
+function isRateLimitError(error: unknown): boolean {
+  const status = getStatusCode(error);
+  if (status === 429) return true;
+  return /Too many requests|rate limit/i.test(getErrorMessage(error));
+}
+
+function isOfflineOrAsleepError(error: unknown): boolean {
+  const status = getStatusCode(error);
+  if (status === 540) return true;
+  return /offline or asleep|deep sleep/i.test(getErrorMessage(error));
 }
 
 function withSuffix(ctx: CallContext, suffix: string): CallContext {

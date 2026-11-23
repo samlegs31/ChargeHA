@@ -9,6 +9,7 @@
   "packages/plugins/energy/sigenergy-local/server/SigenergyModbusClient.ts",
   "packages/plugins/vehicles/tesla/server/ProxyHealth.ts",
   "packages/plugins/vehicles/tesla/server/TeslaApiStrategy.test.ts",
+  "packages/plugins/vehicles/tesla/server/TeslaApiStrategy.ts",
   "packages/plugins/vehicles/tesla/server/TeslaAppearance.test.ts",
   "packages/plugins/vehicles/tesla/server/TeslaAppearance.ts",
   "packages/plugins/vehicles/tesla/server/TeslaService.test.ts",

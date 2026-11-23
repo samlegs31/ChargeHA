@@ -106,9 +106,7 @@ export function getRecentLogs(limit = 1000): string[] {
     : MAX_RECENT_LOG_LINES;
   const count = Math.min(ringLength, clampedLimit);
   if (count === 0) return [];
-  const startOffset = ringLength === MAX_RECENT_LOG_LINES
-    ? ringWriteIndex
-    : 0;
+  const startOffset = ringLength === MAX_RECENT_LOG_LINES ? ringWriteIndex : 0;
   const skip = ringLength - count;
   const result: string[] = [];
   for (let i = 0; i < count; i++) {

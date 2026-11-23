@@ -86,9 +86,10 @@ export class FroniusLocalAdapter implements EnergySourceAdapter {
     }
   }
 
-  async disconnect(): Promise<void> {
+  disconnect(): Promise<void> {
     this.lastMeterFetchAtMs = null;
     this.cachedGridVoltageV = null;
+    return Promise.resolve();
   }
 
   async getRealtimeData(): Promise<EnergyData> {

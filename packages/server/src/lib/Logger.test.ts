@@ -170,7 +170,9 @@ describe("Logger", () => {
 
       const lines = getRecentLogs(10);
       expect(lines.length).toBe(2);
-      expect(lines[0]).toContain("[INFO ] [Controller] line-1 Bearer [REDACTED]");
+      expect(lines[0]).toContain(
+        "[INFO ] [Controller] line-1 Bearer [REDACTED]",
+      );
       expect(lines[0]).not.toContain("super-secret-jwt");
       expect(lines[1]).toContain("[WARN ] [Controller] line-2 next");
       expect(lines[1]).not.toContain("\n");

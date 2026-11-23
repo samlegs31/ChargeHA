@@ -85,6 +85,51 @@ describe("TeslaApiStrategy", () => {
       });
       expect(strategy.staleness(ctx(), state)).toBe(20 * 60 * 1000);
     });
+
+    it("returns 20 min when vehicle is away from home even if charging or unplugged", () => {
+      const chargingAway = buildVehicleChargeState({
+        isOnline: true,
+        isPluggedIn: true,
+        isCharging: true,
+      });
+      expect(
+        strategy.staleness(
+          ctx({ isHome: false, hasSolar: true, hasSchedule: true }),
+          chargingAway,
+        ),
+      ).toBe(20 * 60 * 1000);
+
+      const unpluggedAway = buildVehicleChargeState({
+        isOnline: true,
+        isPluggedIn: false,
+      });
+      expect(
+        strategy.staleness(
+          ctx({ isHome: false, hasSolar: true }),
+          unpluggedAway,
+        ),
+      ).toBe(20 * 60 * 1000);
+    });
+
+    it("returns 5 min when charging at home on a schedule without active solar", () => {
+      const chargingState = buildVehicleChargeState({
+        isOnline: true,
+        isPluggedIn: true,
+        isCharging: true,
+      });
+      expect(
+        strategy.staleness(
+          ctx({ hasSchedule: true, hasSolar: false }),
+          chargingState,
+        ),
+      ).toBe(5 * 60 * 1000);
+      expect(
+        strategy.staleness(
+          ctx({ hasSchedule: true, hasSolar: true }),
+          chargingState,
+        ),
+      ).toBe(60 * 1000);
+    });
   });
 
   describe("isCacheFresh", () => {

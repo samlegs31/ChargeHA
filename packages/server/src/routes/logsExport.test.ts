@@ -190,7 +190,9 @@ describe("GET /api/logs/export", () => {
         headers: { Cookie: `session_id=${session.id}` },
       });
       expect(auth.status).toBe(200);
-      expect(await auth.text()).toContain("E.V. Solar — Diagnostic & Logs Export");
+      expect(await auth.text()).toContain(
+        "E.V. Solar — Diagnostic & Logs Export",
+      );
     } finally {
       db.close();
     }

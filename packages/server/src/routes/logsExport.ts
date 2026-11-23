@@ -12,10 +12,7 @@ import type {
   VehicleRow,
 } from "../db/types.ts";
 import { getRecentLogs, redactSensitiveText } from "../lib/Logger.ts";
-import {
-  commandMetrics,
-  controllerMetrics,
-} from "../lib/RuntimeMetrics.ts";
+import { commandMetrics, controllerMetrics } from "../lib/RuntimeMetrics.ts";
 
 const DEFAULT_HOURS = 24;
 const MIN_HOURS = 1;
@@ -123,7 +120,9 @@ async function safeQuery<T>(
 }
 
 function formatVehicleLine(v: VehicleRow): string {
-  return `- ${v.name} (${maskVehicleId(v.id)}) adapter=${v.adapterType} mode=${v.mode} priority=${v.priority} home_source=${
+  return `- ${v.name} (${
+    maskVehicleId(v.id)
+  }) adapter=${v.adapterType} mode=${v.mode} priority=${v.priority} home_source=${
     v.homeChargingSource ?? "unset"
   }`;
 }
@@ -279,22 +278,26 @@ export function createLogsExportRoutes(db: LogsExportDb): Hono {
       `Generated at (UTC): ${now.toISOString()}`,
       `Window: last ${hours}h (since ${fromSql} UTC)`,
       `Controller metrics: p95=${
-        ctrlMetrics.p95Ms !== null ? `${Math.round(ctrlMetrics.p95Ms)}ms` : "n/a"
+        ctrlMetrics.p95Ms !== null
+          ? `${Math.round(ctrlMetrics.p95Ms)}ms`
+          : "n/a"
       } count=${ctrlMetrics.count} failures=${ctrlMetrics.failures} | Commands: count=${cmdMetrics.count} failures=${cmdMetrics.failures}`,
       "",
       `[Vehicles (${vehicles.length})]`,
-      ...(vehicles.length > 0
-        ? vehicles.map(formatVehicleLine)
-        : ["(none)"]),
+      ...(vehicles.length > 0 ? vehicles.map(formatVehicleLine) : ["(none)"]),
       "",
       "[Settings Summary (non-secret)]",
       `home_location_configured=${Boolean(homeLat && homeLon)}`,
       ...configEntries
         .filter(([, val]) => val !== null)
-        .map(([key, val]) => `${key}=${sanitizeLine(val ?? "", vehicleIds, 300)}`),
+        .map(([key, val]) =>
+          `${key}=${sanitizeLine(val ?? "", vehicleIds, 300)}`
+        ),
       "",
       `[Recent Runtime Console Logs (${consoleLines.length} lines, chronological)]`,
-      ...(consoleLines.length > 0 ? consoleLines : ["(none captured since start)"]),
+      ...(consoleLines.length > 0
+        ? consoleLines
+        : ["(none captured since start)"]),
       "",
       `[Controller Decisions (${controllerRes.rows.length} of ${controllerRes.total} in window, chronological)]`,
       ...(controllerRes.rows.length > 0

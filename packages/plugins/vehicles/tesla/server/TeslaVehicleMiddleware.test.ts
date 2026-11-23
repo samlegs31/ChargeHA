@@ -524,4 +524,167 @@ describe("TeslaVehicleMiddleware", () => {
       expect(middleware.online).toBe(false);
     });
   });
+
+  describe("anti-overconsumption safeguards", () => {
+    it("widens online+unplugged staleness to 20 min after two consecutive unplugged fetches so car can sleep", async () => {
+      adapter.state = buildVehicleChargeState({
+        isOnline: true,
+        isPluggedIn: false,
+      });
+      // Fetch #1 (initial)
+      await middleware.requestState(ctx({ hasSolar: true }));
+      expect(adapter.getChargeStateCalls).toBe(1);
+
+      // Fetch #2 after 5 min (still online + unplugged)
+      time.tick(5 * 60 * 1000 + 1000);
+      await middleware.requestState(ctx({ hasSolar: true }));
+      expect(adapter.getChargeStateCalls).toBe(2);
+
+      // 6 min and 15 min later: must NOT refetch so Tesla's ~15 min sleep timer can expire
+      time.tick(6 * 60 * 1000);
+      await middleware.requestState(ctx({ hasSolar: true }));
+      expect(adapter.getChargeStateCalls).toBe(2);
+
+      time.tick(9 * 60 * 1000); // 15 min since Fetch #2
+      await middleware.requestState(ctx({ hasSolar: true }));
+      expect(adapter.getChargeStateCalls).toBe(2);
+
+      // Past 20 min since Fetch #2: refetches if still online
+      time.tick(5 * 60 * 1000 + 1000);
+      await middleware.requestState(ctx({ hasSolar: true }));
+      expect(adapter.getChargeStateCalls).toBe(3);
+    });
+
+    it("opens 15-min circuit breaker and clears cached isCharging on 403 EXCEEDED_LIMIT", async () => {
+      adapter.state = buildVehicleChargeState({
+        isOnline: true,
+        isPluggedIn: true,
+        isCharging: true,
+        chargeAmps: 16,
+        chargePowerKw: 3.6,
+      });
+      await middleware.requestState(ctx());
+      expect(middleware.getCachedState()?.isCharging).toBe(true);
+
+      time.tick(61_000);
+      adapter.isVehicleOnlineCalls = 0;
+      adapter.isVehicleOnline = () => {
+        adapter.isVehicleOnlineCalls++;
+        const err = Object.assign(
+          new Error("account disabled: EXCEEDED_LIMIT"),
+          { statusCode: 403 },
+        );
+        return Promise.reject(err);
+      };
+
+      await expect(middleware.requestState(ctx())).rejects.toThrow(
+        "EXCEEDED_LIMIT",
+      );
+      expect(adapter.isVehicleOnlineCalls).toBe(1);
+      // Cached charging state cleared so controller does not issue endless stop commands
+      expect(middleware.getCachedState()?.isCharging).toBe(false);
+
+      // Subsequent 4s controller polls within 15 min make zero network calls
+      for (let i = 0; i < 10; i++) {
+        time.tick(4_000);
+        await expect(middleware.requestState(ctx())).rejects.toThrow(
+          "EXCEEDED_LIMIT",
+        );
+      }
+      expect(adapter.isVehicleOnlineCalls).toBe(1);
+    });
+
+    it("debounces failed /vehicles online probes for 60s", async () => {
+      middleware.seedState(buildVehicleChargeState());
+      adapter.isVehicleOnlineCalls = 0;
+      adapter.isVehicleOnline = () => {
+        adapter.isVehicleOnlineCalls++;
+        return Promise.reject(new Error("503 Service Unavailable"));
+      };
+
+      await expect(middleware.requestState(ctx())).rejects.toThrow(
+        "503 Service Unavailable",
+      );
+      expect(adapter.isVehicleOnlineCalls).toBe(1);
+
+      time.tick(4_000);
+      await expect(middleware.requestState(ctx())).rejects.toThrow(
+        "503 Service Unavailable",
+      );
+      expect(adapter.isVehicleOnlineCalls).toBe(1);
+
+      time.tick(60_000);
+      await expect(middleware.requestState(ctx())).rejects.toThrow(
+        "503 Service Unavailable",
+      );
+      expect(adapter.isVehicleOnlineCalls).toBe(2);
+    });
+
+    it("does not wake an asleep vehicle for automatic controller stopCharging", async () => {
+      middleware.seedState(
+        buildVehicleChargeState({
+          isOnline: false,
+          isPluggedIn: true,
+          isCharging: true,
+          chargeAmps: 16,
+          chargePowerKw: 3.6,
+        }),
+      );
+      adapter.isOnline = false;
+
+      const ok = await middleware.stopCharging(cc("controller:vacation:stop"));
+      expect(ok).toBe(true);
+      expect(adapter.wakeVehicleCalls).toBe(0);
+      expect(adapter.stopChargingCalls).toBe(0);
+      expect(middleware.getCachedState()?.isCharging).toBe(false);
+    });
+
+    it("marks cached state stopped when controller stopCharging receives 'vehicle is offline or asleep'", async () => {
+      adapter.state = buildVehicleChargeState({
+        isOnline: true,
+        isPluggedIn: true,
+        isCharging: true,
+        chargeAmps: 16,
+        chargePowerKw: 3.6,
+      });
+      await middleware.requestState(ctx());
+      adapter.stopCharging = () => {
+        adapter.stopChargingCalls++;
+        const err = Object.assign(
+          new Error("vehicle unavailable: vehicle is offline or asleep"),
+          { statusCode: 500 },
+        );
+        return Promise.reject(err);
+      };
+
+      const ok = await middleware.stopCharging(cc("controller:vacation:stop"));
+      expect(ok).toBe(true);
+      expect(adapter.stopChargingCalls).toBe(1);
+      expect(adapter.wakeVehicleCalls).toBe(0);
+      expect(middleware.getCachedState()?.isCharging).toBe(false);
+      expect(middleware.online).toBe(false);
+    });
+
+    it("respects 1-hour wake cooldown for automatic controller commands while allowing user wakes", async () => {
+      adapter.isOnline = false;
+      adapter.wakeResult = true;
+
+      // First controller command wakes the car
+      await middleware.startCharging(cc("controller:schedule:start"));
+      expect(adapter.wakeVehicleCalls).toBe(1);
+
+      // Car goes back to sleep 10 min later (within 60-min wake cooldown)
+      time.tick(10 * 60 * 1000);
+      adapter.isOnline = false;
+
+      await expect(
+        middleware.startCharging(cc("controller:schedule:start")),
+      ).rejects.toThrow("Wake cooldown active");
+      expect(adapter.wakeVehicleCalls).toBe(1);
+
+      // User-initiated command still wakes immediately
+      await middleware.startCharging(cc("user:start"));
+      expect(adapter.wakeVehicleCalls).toBe(2);
+    });
+  });
 });
