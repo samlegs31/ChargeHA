@@ -1660,4 +1660,364 @@ describe("ControllerEngine", () => {
       expect(output.decisions.get("V1")?.action).toBe("none");
     });
   });
+
+  describe("schedule end — immediate stop without grace when solar is insufficient", () => {
+    const afternoonOffPeak: EngineSchedule = {
+      id: "hc-afternoon",
+      vehicleId: "V1",
+      scheduleType: "charge",
+      startTime: "14:40",
+      endTime: "17:10",
+      days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+      chargeAmps: 28,
+      chargeLimitPct: 80,
+      enabled: true,
+    };
+
+    it("stops immediately at 17:10 on low dusk solar (50W < 0.2kW) instead of 5A grace", () => {
+      const engine = new ControllerEngine();
+      // 16:09 UTC = 17:09 Europe/Paris (winter CET) — still inside 14:40-17:10
+      const beforeEnd = new Date(Date.UTC(2026, 11, 4, 16, 9, 0));
+      const during = engine.decide({
+        ...makeInput({
+          vehicle: {
+            state: { isCharging: true, chargeAmps: 28, chargePowerKw: 6.2 },
+          },
+          configOverrides: {
+            timezone: "Europe/Paris",
+            minSolarGenerationKw: 0.2,
+            gracePeriodMinutes: 5,
+            batteryPriorityEnabled: false,
+          },
+          energyOverrides: {
+            solarProductionW: 50,
+            gridPowerW: 6500,
+            homeConsumptionW: 6550,
+          },
+          timestamp: beforeEnd.getTime(),
+        }),
+        now: beforeEnd,
+        schedules: [afternoonOffPeak],
+      });
+      expect(during.decisions.get("V1")?.action).toBe("none");
+      expect(during.decisions.get("V1")?.reason).toBe("schedule");
+      expect(engine.getControlState("V1").scheduledChargeActive).toBe(true);
+
+      // 16:10 UTC = 17:10 Europe/Paris — schedule ended, 50W dusk solar
+      const atEnd = new Date(Date.UTC(2026, 11, 4, 16, 10, 2));
+      const after = engine.decide({
+        ...makeInput({
+          vehicle: {
+            state: { isCharging: true, chargeAmps: 28, chargePowerKw: 6.2 },
+          },
+          configOverrides: {
+            timezone: "Europe/Paris",
+            minSolarGenerationKw: 0.2,
+            gracePeriodMinutes: 5,
+            batteryPriorityEnabled: false,
+          },
+          energyOverrides: {
+            solarProductionW: 50,
+            gridPowerW: 6500,
+            homeConsumptionW: 6550,
+          },
+          timestamp: atEnd.getTime(),
+        }),
+        now: atEnd,
+        schedules: [afternoonOffPeak],
+      });
+      const d = after.decisions.get("V1");
+      expect(d?.action).toBe("stop");
+      expect(d?.reason).toBe("no_solar");
+      expect(d?.detail).toContain("schedule ended");
+      expect(engine.getControlState("V1").graceStartedAt).toBeNull();
+    });
+
+    it("stops immediately when daytime cloudy surplus is below 5A and does not arm cooldown", () => {
+      const engine = new ControllerEngine();
+      const beforeEnd = new Date(Date.UTC(2026, 11, 4, 16, 9, 0));
+      engine.decide({
+        ...makeInput({
+          vehicle: {
+            state: { isCharging: true, chargeAmps: 28, chargePowerKw: 6.44 },
+          },
+          configOverrides: {
+            timezone: "Europe/Paris",
+            minSolarGenerationKw: 0.2,
+            gracePeriodMinutes: 5,
+            cooldownPeriodMinutes: 15,
+            batteryPriorityEnabled: false,
+          },
+          energyOverrides: {
+            solarProductionW: 1500,
+            gridPowerW: 5800,
+            homeConsumptionW: 7300,
+          },
+          timestamp: beforeEnd.getTime(),
+        }),
+        now: beforeEnd,
+        schedules: [afternoonOffPeak],
+      });
+
+      // Schedule ends: 1500W solar > 0.2kW min, but excess = -5800 + 28*230 = 640W -> 2A < 5A
+      const atEnd = new Date(Date.UTC(2026, 11, 4, 16, 10, 2));
+      const after = engine.decide({
+        ...makeInput({
+          vehicle: {
+            state: { isCharging: true, chargeAmps: 28, chargePowerKw: 6.44 },
+          },
+          configOverrides: {
+            timezone: "Europe/Paris",
+            minSolarGenerationKw: 0.2,
+            gracePeriodMinutes: 5,
+            cooldownPeriodMinutes: 15,
+            batteryPriorityEnabled: false,
+          },
+          energyOverrides: {
+            solarProductionW: 1500,
+            gridPowerW: 5800,
+            homeConsumptionW: 7300,
+          },
+          timestamp: atEnd.getTime(),
+        }),
+        now: atEnd,
+        schedules: [afternoonOffPeak],
+      });
+      const d = after.decisions.get("V1");
+      expect(d?.action).toBe("stop");
+      expect(d?.reason).toBe("solar_tracking");
+      expect(d?.detail).toContain("schedule ended");
+      expect(engine.getControlState("V1").cooldownUntil).toBeNull();
+
+      // Next tick: car is stopped and strong solar appears -> can start immediately (no cooldown)
+      const solarReturns = new Date(Date.UTC(2026, 11, 4, 16, 11, 0));
+      const restart = engine.decide({
+        ...makeInput({
+          vehicle: { state: { isCharging: false, chargeAmps: 0 } },
+          configOverrides: {
+            timezone: "Europe/Paris",
+            minSolarGenerationKw: 0.2,
+            gracePeriodMinutes: 5,
+            cooldownPeriodMinutes: 15,
+            batteryPriorityEnabled: false,
+          },
+          energyOverrides: {
+            solarProductionW: 4000,
+            gridPowerW: -2500,
+            homeConsumptionW: 1500,
+          },
+          timestamp: solarReturns.getTime(),
+        }),
+        now: solarReturns,
+        schedules: [afternoonOffPeak],
+      });
+      expect(restart.decisions.get("V1")?.action).toBe("start");
+      expect(engine.getControlState("V1").scheduledChargeActive).toBe(false);
+    });
+
+    it("stops immediately when home-battery discharge supplies the EV at schedule end despite 5-min battery grace", () => {
+      const engine = new ControllerEngine();
+      const beforeEnd = new Date(Date.UTC(2026, 11, 4, 16, 9, 0));
+      engine.decide({
+        ...makeInput({
+          vehicle: {
+            state: { isCharging: true, chargeAmps: 16, chargePowerKw: 3.68 },
+          },
+          configOverrides: {
+            timezone: "Europe/Paris",
+            minSolarGenerationKw: 0.2,
+            batteryPriorityEnabled: true,
+            batteryPriorityLimit: 90,
+            batteryDischargeToleranceW: 300,
+            batteryDischargeGraceMinutes: 5,
+            gracePeriodMinutes: 5,
+          },
+          energyOverrides: {
+            solarProductionW: 400,
+            batterySoc: 95,
+            batteryPowerW: 3500,
+            gridPowerW: 0,
+            homeConsumptionW: 3900,
+          },
+          timestamp: beforeEnd.getTime(),
+        }),
+        now: beforeEnd,
+        schedules: [afternoonOffPeak],
+      });
+
+      const atEnd = new Date(Date.UTC(2026, 11, 4, 16, 10, 2));
+      const after = engine.decide({
+        ...makeInput({
+          vehicle: {
+            state: { isCharging: true, chargeAmps: 16, chargePowerKw: 3.68 },
+          },
+          configOverrides: {
+            timezone: "Europe/Paris",
+            minSolarGenerationKw: 0.2,
+            batteryPriorityEnabled: true,
+            batteryPriorityLimit: 90,
+            batteryDischargeToleranceW: 300,
+            batteryDischargeGraceMinutes: 5,
+            gracePeriodMinutes: 5,
+          },
+          energyOverrides: {
+            solarProductionW: 400,
+            batterySoc: 95,
+            batteryPowerW: 3500,
+            gridPowerW: 0,
+            homeConsumptionW: 3900,
+          },
+          timestamp: atEnd.getTime(),
+        }),
+        now: atEnd,
+        schedules: [afternoonOffPeak],
+      });
+      const d = after.decisions.get("V1");
+      expect(d?.action).toBe("stop");
+      expect(d?.reason).toBe("solar_tracking");
+      expect(d?.detail).toContain("schedule ended");
+      expect(engine.getControlState("V1").batteryDischargeStartedAt).toBeNull();
+    });
+
+    it("hands off seamlessly from schedule to sufficient excess solar and then allows normal grace on clouds", () => {
+      const engine = new ControllerEngine();
+      const beforeEnd = new Date(Date.UTC(2026, 11, 4, 16, 9, 0));
+      engine.decide({
+        ...makeInput({
+          vehicle: {
+            state: { isCharging: true, chargeAmps: 28, chargePowerKw: 6.44 },
+          },
+          configOverrides: {
+            timezone: "Europe/Paris",
+            minSolarGenerationKw: 0.2,
+            gracePeriodMinutes: 5,
+            batteryPriorityEnabled: false,
+          },
+          energyOverrides: {
+            solarProductionW: 4000,
+            gridPowerW: 4140, // addBack 28*230 = 6440 -> available = 2300W -> 10A
+          },
+          timestamp: beforeEnd.getTime(),
+        }),
+        now: beforeEnd,
+        schedules: [afternoonOffPeak],
+      });
+
+      // 17:10 Paris: sufficient solar for 10A -> adjusts directly without stopping
+      const atEnd = new Date(Date.UTC(2026, 11, 4, 16, 10, 2));
+      const handoff = engine.decide({
+        ...makeInput({
+          vehicle: {
+            state: { isCharging: true, chargeAmps: 28, chargePowerKw: 6.44 },
+          },
+          configOverrides: {
+            timezone: "Europe/Paris",
+            minSolarGenerationKw: 0.2,
+            gracePeriodMinutes: 5,
+            batteryPriorityEnabled: false,
+          },
+          energyOverrides: {
+            solarProductionW: 4000,
+            gridPowerW: 4140,
+          },
+          timestamp: atEnd.getTime(),
+        }),
+        now: atEnd,
+        schedules: [afternoonOffPeak],
+      });
+      expect(handoff.decisions.get("V1")?.action).toBe("adjust_amps");
+      expect(handoff.decisions.get("V1")?.targetAmps).toBe(10);
+      expect(engine.getControlState("V1").scheduledChargeActive).toBe(false);
+
+      // 17:15 Paris: passing cloud drops solar -> normal grace period applies (5A)
+      const cloudTime = new Date(Date.UTC(2026, 11, 4, 16, 15, 0));
+      const cloud = engine.decide({
+        ...makeInput({
+          vehicle: {
+            state: { isCharging: true, chargeAmps: 10, chargePowerKw: 2.3 },
+          },
+          configOverrides: {
+            timezone: "Europe/Paris",
+            minSolarGenerationKw: 0.2,
+            gracePeriodMinutes: 5,
+            batteryPriorityEnabled: false,
+          },
+          energyOverrides: {
+            solarProductionW: 500,
+            gridPowerW: 2000,
+          },
+          timestamp: cloudTime.getTime(),
+        }),
+        now: cloudTime,
+        schedules: [afternoonOffPeak],
+      });
+      expect(cloud.decisions.get("V1")?.action).toBe("adjust_amps");
+      expect(cloud.decisions.get("V1")?.targetAmps).toBe(5);
+      expect(cloud.decisions.get("V1")?.reason).toBe("grace_period");
+    });
+
+    it("keeps retrying STOP if vehicle remains charging after a transient stop failure at schedule end", () => {
+      const engine = new ControllerEngine();
+      const beforeEnd = new Date(Date.UTC(2026, 11, 4, 16, 9, 0));
+      engine.decide({
+        ...makeInput({
+          vehicle: {
+            state: { isCharging: true, chargeAmps: 28, chargePowerKw: 6.2 },
+          },
+          configOverrides: {
+            timezone: "Europe/Paris",
+            minSolarGenerationKw: 0.2,
+            gracePeriodMinutes: 5,
+            batteryPriorityEnabled: false,
+          },
+          energyOverrides: { solarProductionW: 50, gridPowerW: 6500 },
+          timestamp: beforeEnd.getTime(),
+        }),
+        now: beforeEnd,
+        schedules: [afternoonOffPeak],
+      });
+
+      const tick1 = new Date(Date.UTC(2026, 11, 4, 16, 10, 2));
+      const d1 = engine.decide({
+        ...makeInput({
+          vehicle: {
+            state: { isCharging: true, chargeAmps: 28, chargePowerKw: 6.2 },
+          },
+          configOverrides: {
+            timezone: "Europe/Paris",
+            minSolarGenerationKw: 0.2,
+            gracePeriodMinutes: 5,
+            batteryPriorityEnabled: false,
+          },
+          energyOverrides: { solarProductionW: 50, gridPowerW: 6500 },
+          timestamp: tick1.getTime(),
+        }),
+        now: tick1,
+        schedules: [afternoonOffPeak],
+      }).decisions.get("V1");
+      expect(d1?.action).toBe("stop");
+      expect(engine.getControlState("V1").scheduledChargeActive).toBe(true);
+
+      // Tick 2: suppose STOP failed transiently so car is still charging
+      const tick2 = new Date(Date.UTC(2026, 11, 4, 16, 10, 6));
+      const d2 = engine.decide({
+        ...makeInput({
+          vehicle: {
+            state: { isCharging: true, chargeAmps: 28, chargePowerKw: 6.2 },
+          },
+          configOverrides: {
+            timezone: "Europe/Paris",
+            minSolarGenerationKw: 0.2,
+            gracePeriodMinutes: 5,
+            batteryPriorityEnabled: false,
+          },
+          energyOverrides: { solarProductionW: 50, gridPowerW: 6500 },
+          timestamp: tick2.getTime(),
+        }),
+        now: tick2,
+        schedules: [afternoonOffPeak],
+      }).decisions.get("V1");
+      expect(d2?.action).toBe("stop");
+    });
+  });
 });

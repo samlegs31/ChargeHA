@@ -126,6 +126,11 @@ export interface VehicleControlState {
   solarSafeStartPending: boolean;
   /** First cycle in which live energy became unavailable. */
   energyUnavailableStartedAt: number | null;
+  /** True when the current active charging session was authorized by a
+   *  charge schedule and has not yet stopped or handed off to genuine excess
+   *  solar. Prevents solar/battery grace periods from extending off-peak
+   *  sessions into peak hours when solar is insufficient. */
+  scheduledChargeActive: boolean;
 }
 
 // ---- Engine output types ----
@@ -186,6 +191,7 @@ export type ControlStateUpdates = Partial<
     | "pendingSince"
     | "solarSafeStartPending"
     | "energyUnavailableStartedAt"
+    | "scheduledChargeActive"
   >
 >;
 
@@ -232,5 +238,6 @@ export function createControlState(): VehicleControlState {
     pendingSince: null,
     solarSafeStartPending: false,
     energyUnavailableStartedAt: null,
+    scheduledChargeActive: false,
   };
 }

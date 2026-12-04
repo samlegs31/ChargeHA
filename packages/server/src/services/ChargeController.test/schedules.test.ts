@@ -642,5 +642,71 @@ describe("ChargeController — schedules", () => {
       const log3 = await ctx.getLastLogParsed();
       expect(log3?.action).toBe("start");
     });
+
+    it("stops immediately at 17:10 Europe/Paris when afternoon off-peak ends with 50W dusk solar and battery discharge", async () => {
+      // 16:09 UTC = 17:09 Europe/Paris (winter CET), inside 14:40–17:10 HC schedule.
+      using fakeTime = new FakeTime(Date.UTC(2026, 11, 4, 16, 9, 0));
+      ctx = await setupController(
+        {
+          isCharging: true,
+          chargeAmps: 28,
+          chargePowerKw: 6.2,
+          batteryLevel: 55,
+          chargeLimit: 80,
+        },
+        "auto",
+        {
+          ...BASE_ENERGY,
+          solarProductionW: 50,
+          gridPowerW: 5000,
+          homeConsumptionW: 6550,
+          batterySoc: 95,
+          batteryPowerW: 1500,
+          lastUpdated: new Date().toISOString(),
+        },
+        {
+          timezone: "Europe/Paris",
+          min_solar_generation_kw: "0.2",
+          grace_period_minutes: "5",
+          battery_priority_enabled: "true",
+          battery_priority_limit: "90",
+          battery_discharge_tolerance_w: "300",
+          battery_discharge_grace_minutes: "5",
+        },
+      );
+      await ctx.db.createSchedule({
+        id: "hc-1440-1710",
+        vehicleId: VIN,
+        scheduleType: "charge",
+        startTime: "14:40",
+        endTime: "17:10",
+        days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+        chargeAmps: 28,
+        chargeLimitPct: 80,
+        enabled: true,
+      });
+
+      // 17:09 Paris: still in off-peak schedule, keeps charging at 28A.
+      await ctx.runOneLoop();
+      expect(ctx.adapter.state.isCharging).toBe(true);
+      expect(ctx.adapter.state.chargeAmps).toBe(28);
+      expect(ctx.adapter.commands).not.toContainEqual({ cmd: "stop" });
+
+      // 17:10:02 Paris: off-peak schedule ended -> must STOP immediately (no 5A grace until 17:15).
+      ctx.adapter.commands = [];
+      fakeTime.tick(62_000);
+      assertExists(ctx.poller.snapshot);
+      ctx.poller.snapshot.realtime = {
+        ...ctx.poller.snapshot.realtime,
+        lastUpdated: new Date().toISOString(),
+      };
+      await ctx.runOneLoop();
+
+      expect(ctx.adapter.commands).toEqual([{ cmd: "stop" }]);
+      expect(ctx.adapter.state.isCharging).toBe(false);
+      const log = await ctx.getLastLogParsed();
+      expect(log?.action).toBe("stop");
+      expect(log?.actionDetail).toContain("schedule ended");
+    });
   });
 });

@@ -217,6 +217,8 @@ export class ControllerEngine {
       if (schedule.decision) {
         this.resetControlTimers(controlState);
         controlState.allocatedAmps = null;
+        controlState.scheduledChargeActive =
+          schedule.decision.action !== "stop" || vehicle.state.isCharging;
         return {
           ...schedule.decision,
           checks: [
@@ -248,6 +250,9 @@ export class ControllerEngine {
     }
 
     if (precondition.decision) {
+      if (!vehicle.state?.isCharging || vehicle.state.isHome !== true) {
+        controlState.scheduledChargeActive = false;
+      }
       return { ...precondition.decision, checks: precondition.checks };
     }
 
@@ -257,6 +262,9 @@ export class ControllerEngine {
       );
     }
     const state = vehicle.state;
+    if (!state.isCharging) {
+      controlState.scheduledChargeActive = false;
+    }
     const checks = [...precondition.checks];
 
     checks.push(DecisionChecks.mode(vehicle.mode));
@@ -334,6 +342,7 @@ export class ControllerEngine {
     cs.pendingSince = null;
     cs.solarSafeStartPending = false;
     cs.energyUnavailableStartedAt = null;
+    cs.scheduledChargeActive = false;
   }
 
   private hasActiveChargeSchedule(
@@ -394,11 +403,16 @@ export class ControllerEngine {
       };
     }
 
-    if (elapsedMs >= ENERGY_UNAVAILABLE_GRACE_MS) {
+    if (
+      controlState.scheduledChargeActive ||
+      elapsedMs >= ENERGY_UNAVAILABLE_GRACE_MS
+    ) {
       return {
         action: "stop",
         reason: "energy_unavailable",
-        detail: `Stop — ${detail} for ${elapsedSec}s`,
+        detail: controlState.scheduledChargeActive
+          ? `Stop — schedule ended — ${detail}`
+          : `Stop — ${detail} for ${elapsedSec}s`,
         targetAmps: null,
         checks: allChecks,
       };
@@ -619,6 +633,9 @@ export class ControllerEngine {
 
     if (solar.decision) {
       if (solar.stateUpdates) Object.assign(cs, solar.stateUpdates);
+      if (solar.decision.action === "stop") {
+        cs.batteryDischargeStartedAt = null;
+      }
       return {
         ...solar.decision,
         reason: reasonOverride ?? solar.decision.reason,
@@ -907,7 +924,12 @@ export class ControllerEngine {
   ): EvalResult {
     const checks: DecisionCheck[] = [];
 
-    const minSolar = this.checkMinSolarGeneration(state, config, energy);
+    const minSolar = this.checkMinSolarGeneration(
+      state,
+      config,
+      energy,
+      controlState,
+    );
     checks.push(...minSolar.checks);
     if (minSolar.decision) {
       return {
@@ -917,10 +939,19 @@ export class ControllerEngine {
       };
     }
 
-    const minExcess = this.checkMinExcessSolar(state, config, energy);
+    const minExcess = this.checkMinExcessSolar(
+      state,
+      config,
+      energy,
+      controlState,
+    );
     checks.push(...minExcess.checks);
     if (minExcess.decision) {
-      return { decision: minExcess.decision, checks };
+      return {
+        decision: minExcess.decision,
+        checks,
+        stateUpdates: minExcess.stateUpdates,
+      };
     }
 
     const voltage = SolarAllocator.resolveVoltage(state, energy, config);
@@ -1001,6 +1032,7 @@ export class ControllerEngine {
     const stateUpdates: ControlStateUpdates = {
       graceStartedAt: null,
       graceNotified: false,
+      scheduledChargeActive: false,
     };
 
     // Check cooldown: don't restart if recently stopped
@@ -1117,6 +1149,19 @@ export class ControllerEngine {
         stateUpdates: graceReset,
       };
     }
+    if (controlState.scheduledChargeActive) {
+      return {
+        decision: {
+          action: "stop",
+          reason: "solar_tracking",
+          detail: `Stop — schedule ended, ${reason}`,
+          targetAmps: null,
+        },
+        checks,
+        stateUpdates: graceReset,
+      };
+    }
+
     // Start grace period if not already started
     const graceStartedAt = controlState.graceStartedAt ?? timestamp;
 
@@ -1220,6 +1265,7 @@ export class ControllerEngine {
     state: VehicleChargeState,
     config: ControllerConfig,
     energy: EnergyData,
+    controlState: Readonly<VehicleControlState>,
   ): EvalResult {
     const solarKw = energy.solarProductionW / 1000;
     const checks: DecisionCheck[] = [
@@ -1230,23 +1276,32 @@ export class ControllerEngine {
       return { decision: null, checks };
     }
 
-    // Some solar exists but below threshold — if already charging, let the
-    // normal tracking path handle it with grace period + cooldown instead of
-    // stopping immediately. This prevents rapid stop/start cycling when solar
-    // is fluctuating around the min generation threshold (e.g. sunrise ramp).
-    if (energy.solarProductionW > 0 && state.isCharging) {
+    // Some solar exists but below threshold — if already charging on solar,
+    // let the normal tracking path handle it with grace period + cooldown
+    // instead of stopping immediately. When coming out of a scheduled off-peak
+    // session, do not extend charging into peak hours with twilight/low solar.
+    if (
+      energy.solarProductionW > 0 &&
+      state.isCharging &&
+      !controlState.scheduledChargeActive
+    ) {
       return { decision: null, checks };
     }
 
-    // Zero solar (nighttime) — stop immediately, no grace period.
-    // Grace period is for riding out temporary dips, not nighttime.
+    const detail = !state.isCharging
+      ? "Not charging — below minimum solar generation"
+      : controlState.scheduledChargeActive && energy.solarProductionW > 0
+      ? `Stop — schedule ended, ${
+        belowMinGenerationReason(solarKw, config.minSolarGenerationKw)
+      }`
+      : "Stop — no solar generation, no grace period";
+
+    // Zero solar (nighttime) or schedule ended without min solar — stop immediately.
     return {
       decision: {
         action: state.isCharging ? "stop" : "none",
         reason: "no_solar",
-        detail: state.isCharging
-          ? "Stop — no solar generation, no grace period"
-          : "Not charging — below minimum solar generation",
+        detail,
         targetAmps: null,
         suspendable: !state.isCharging,
       },
@@ -1261,6 +1316,7 @@ export class ControllerEngine {
     state: VehicleChargeState,
     config: ControllerConfig,
     energy: EnergyData,
+    controlState: Readonly<VehicleControlState>,
   ): EvalResult {
     if (config.minExcessSolarKw === null) return { decision: null, checks: [] };
 
@@ -1271,8 +1327,25 @@ export class ControllerEngine {
 
     if (excessKw >= config.minExcessSolarKw) return { decision: null, checks };
 
-    // Already charging — let solar tracking handle it with grace period
-    if (state.isCharging) return { decision: null, checks };
+    // Already charging on solar — let solar tracking handle it with grace period
+    if (state.isCharging && !controlState.scheduledChargeActive) {
+      return { decision: null, checks };
+    }
+
+    if (state.isCharging) {
+      return {
+        decision: {
+          action: "stop",
+          reason: "solar_tracking",
+          detail: `Stop — schedule ended, excess solar below minimum (${
+            excessKw.toFixed(1)
+          } kW < ${config.minExcessSolarKw} kW)`,
+          targetAmps: null,
+        },
+        checks,
+        stateUpdates: { graceStartedAt: null, graceNotified: false },
+      };
+    }
 
     return {
       decision: {
@@ -1310,6 +1383,9 @@ export class ControllerEngine {
     // A falling solar budget must not borrow from the grid for the upward
     // settling period. Reduce at the next control tick, including 1A changes.
     // Reset pending increases so a brief recovery still has to settle again.
+    if (state.isCharging && controlState.scheduledChargeActive) {
+      return { amps: targetAmps, pendingAmps: null, pendingSince: null };
+    }
     if (state.isCharging && targetAmps < state.chargeAmps) {
       return { amps: targetAmps, pendingAmps: null, pendingSince: null };
     }
