@@ -120,6 +120,27 @@ describe("DecisionChecks", () => {
         result: "no battery data",
       });
     });
+
+    it("rounds floating-point batterySoc cleanly without showing limit% < limit%", () => {
+      expect(
+        DecisionChecks.batteryPriority(52.900001525878906, 90, true),
+      ).toEqual({
+        check: "battery_priority",
+        result: "hold (53% < 90%)",
+      });
+      expect(DecisionChecks.batteryPriority(89.84, 90, true)).toEqual({
+        check: "battery_priority",
+        result: "hold (89.8% < 90%)",
+      });
+      expect(DecisionChecks.batteryPriority(89.96, 90, true)).toEqual({
+        check: "battery_priority",
+        result: "hold (89.9% < 90%)",
+      });
+      expect(DecisionChecks.batteryPriority(90.000001, 90, false)).toEqual({
+        check: "battery_priority",
+        result: "ok (90% >= 90%)",
+      });
+    });
   });
 
   describe("solarTrackingSkip", () => {

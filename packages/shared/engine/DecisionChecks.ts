@@ -38,6 +38,23 @@ function batteryDischargeGraceResult(
   return `grace active (${elapsedSec}s < ${graceSec}s)`;
 }
 
+/** Format home-battery SOC cleanly for checks and logs.
+ *  Uses integer % by default so 0.1% ticks collapse cleanly for SQLite
+ *  deduplication, while keeping 1 decimal below the limit when rounding up
+ *  would otherwise display `limit% < limit%` (e.g. 79.8% < 80%). */
+export function formatBatterySocPct(
+  soc: number,
+  limit: number,
+  belowLimit: boolean,
+): number {
+  const roundedInt = Math.round(soc);
+  if (belowLimit && roundedInt >= limit) {
+    const oneDec = Math.round(soc * 10) / 10;
+    return oneDec >= limit ? Math.floor(soc * 10) / 10 : oneDec;
+  }
+  return roundedInt;
+}
+
 /**
  * Static factory for all decision check objects.
  * Each method returns a complete { check, result } with the check name baked in,
@@ -98,16 +115,18 @@ export class DecisionChecks {
     limit: number,
     belowLimit: boolean,
   ): DecisionCheck {
-    if (belowLimit) {
+    if (belowLimit && batterySoc !== null) {
+      const displaySoc = formatBatterySocPct(batterySoc, limit, true);
       return {
         check: "battery_priority",
-        result: `hold (${batterySoc}% < ${limit}%)`,
+        result: `hold (${displaySoc}% < ${limit}%)`,
       };
     }
     if (batterySoc !== null) {
+      const displaySoc = formatBatterySocPct(batterySoc, limit, false);
       return {
         check: "battery_priority",
-        result: `ok (${batterySoc}% >= ${limit}%)`,
+        result: `ok (${displaySoc}% >= ${limit}%)`,
       };
     }
     return { check: "battery_priority", result: "no battery data" };

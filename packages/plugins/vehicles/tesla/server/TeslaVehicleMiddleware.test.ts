@@ -686,5 +686,56 @@ describe("TeslaVehicleMiddleware", () => {
       await middleware.startCharging(cc("user:start"));
       expect(adapter.wakeVehicleCalls).toBe(2);
     });
+
+    it("opens 10-min circuit breaker without refetching vehicle_data on software_update_in_progress", async () => {
+      adapter.state = buildVehicleChargeState({
+        isOnline: true,
+        isPluggedIn: true,
+        isCharging: true,
+        chargeAmps: 16,
+        chargePowerKw: 3.6,
+      });
+      await middleware.requestState(ctx());
+      adapter.isVehicleOnlineCalls = 0;
+      adapter.getChargeStateCalls = 0;
+      adapter.stopChargingCalls = 0;
+
+      adapter.stopCharging = () => {
+        adapter.stopChargingCalls++;
+        const err = Object.assign(
+          new Error(
+            "Vehicle cannot execute charge_stop: car could not execute command: software_update_in_progress",
+          ),
+          { statusCode: 503 },
+        );
+        return Promise.reject(err);
+      };
+
+      await expect(
+        middleware.stopCharging(cc("controller:battery_priority:stop")),
+      ).rejects.toThrow("software_update_in_progress");
+      expect(adapter.stopChargingCalls).toBe(1);
+      expect(adapter.getChargeStateCalls).toBe(0);
+      expect(adapter.isVehicleOnlineCalls).toBe(0);
+
+      // Repeated 4s controller stop + state loops over 9 min make ZERO network calls
+      for (let i = 0; i < 10; i++) {
+        time.tick(4_000);
+        await expect(middleware.requestState(ctx())).rejects.toThrow(
+          "software_update_in_progress",
+        );
+        await expect(
+          middleware.stopCharging(cc("controller:battery_priority:stop")),
+        ).rejects.toThrow("software_update_in_progress");
+      }
+      expect(adapter.stopChargingCalls).toBe(1);
+      expect(adapter.getChargeStateCalls).toBe(0);
+      expect(adapter.isVehicleOnlineCalls).toBe(0);
+
+      // After 10-minute backoff expires, probing resumes normally
+      time.tick(10 * 60_000 + 1_000);
+      await middleware.requestState(ctx());
+      expect(adapter.isVehicleOnlineCalls).toBe(1);
+    });
   });
 });

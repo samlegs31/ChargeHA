@@ -32,6 +32,7 @@ const COMMAND_ONLINE_FAST_PATH_MS = 30_000;
 // Tesla with thousands of failed requests.
 const QUOTA_OR_AUTH_BACKOFF_MS = 15 * 60_000;
 const RATE_LIMIT_BACKOFF_MS = 2 * 60_000;
+const SOFTWARE_UPDATE_BACKOFF_MS = 10 * 60_000;
 
 // After two consecutive online+unplugged vehicle_data fetches (initial + 5 min
 // follow-up), widen the window to 20 min so Tesla's ~12-15 min sleep timer can
@@ -395,33 +396,39 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
     this.logger.debug(`setChargeLimit percent=${percent} origin=${ctx.origin}`);
     await this.ensureOnline(withSuffix(ctx, "pre"));
 
-    // Raising the limit can make a Tesla resume charging immediately using
-    // the last current stored by the car. Pre-arm the hardware minimum first
-    // while stopped so a 90→91% change cannot restart at a stale 20A/32A and
-    // import from the grid before the solar controller gets its next turn.
-    if (this.shouldPreArmSafeStart(percent) && this.cachedState) {
-      const safeAmps = this.cachedState.chargeAmpsMin;
-      this.logger.info(
-        `Charge limit increase while stopped — pre-arming ${safeAmps}A before ${percent}% limit`,
-      );
-      const armed = await this.adapter.setChargeAmps(
-        safeAmps,
-        withSuffix(ctx, "safe-start"),
-      );
-      if (!armed) {
-        await this.refreshCacheAfterRejection(
-          withSuffix(ctx, "safe-start-reject"),
+    let ok = false;
+    try {
+      // Raising the limit can make a Tesla resume charging immediately using
+      // the last current stored by the car. Pre-arm the hardware minimum first
+      // while stopped so a 90→91% change cannot restart at a stale 20A/32A and
+      // import from the grid before the solar controller gets its next turn.
+      if (this.shouldPreArmSafeStart(percent) && this.cachedState) {
+        const safeAmps = this.cachedState.chargeAmpsMin;
+        this.logger.info(
+          `Charge limit increase while stopped — pre-arming ${safeAmps}A before ${percent}% limit`,
         );
-        return false;
+        const armed = await this.adapter.setChargeAmps(
+          safeAmps,
+          withSuffix(ctx, "safe-start"),
+        );
+        if (!armed) {
+          await this.refreshCacheAfterRejection(
+            withSuffix(ctx, "safe-start-reject"),
+          );
+          return false;
+        }
+        this.cachedState = {
+          ...this.cachedState,
+          chargeAmps: safeAmps,
+        };
+        this.lastFetchAtMs = 0;
       }
-      this.cachedState = {
-        ...this.cachedState,
-        chargeAmps: safeAmps,
-      };
-      this.lastFetchAtMs = 0;
-    }
 
-    const ok = await this.adapter.setChargeLimit(percent, ctx);
+      ok = await this.adapter.setChargeLimit(percent, ctx);
+    } catch (error) {
+      this.recordApiError(error);
+      throw error;
+    }
     if (ok && this.cachedState) {
       this.cachedState = {
         ...this.cachedState,
@@ -475,6 +482,10 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
     } else if (isRateLimitError(error)) {
       this.apiBlockedUntilMs = Date.now() + RATE_LIMIT_BACKOFF_MS;
       this.apiBlockedError = err;
+    } else if (isSoftwareUpdateError(error)) {
+      this.apiBlockedUntilMs = Date.now() + SOFTWARE_UPDATE_BACKOFF_MS;
+      this.apiBlockedError = err;
+      this.clearOnlineConfirmation();
     } else if (isOfflineOrAsleepError(error)) {
       this.clearOnlineConfirmation();
     }
@@ -526,6 +537,7 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
       if (
         isQuotaOrAuthError(error) ||
         isRateLimitError(error) ||
+        isSoftwareUpdateError(error) ||
         (options.allowWakeOnRetry === false && isOfflineOrAsleepError(error))
       ) {
         throw error;
@@ -735,6 +747,10 @@ function isRateLimitError(error: unknown): boolean {
   const status = getStatusCode(error);
   if (status === 429) return true;
   return /Too many requests|rate limit/i.test(getErrorMessage(error));
+}
+
+function isSoftwareUpdateError(error: unknown): boolean {
+  return /software_update_in_progress/i.test(getErrorMessage(error));
 }
 
 function isOfflineOrAsleepError(error: unknown): boolean {

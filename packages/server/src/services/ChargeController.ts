@@ -772,6 +772,23 @@ export class ChargeController {
     energy: EnergyData,
     config: ControllerConfig,
   ): boolean {
+    if (config.batteryPriorityEnabled) {
+      if (
+        energy.batterySoc !== null &&
+        energy.batterySoc < config.batteryPriorityLimit
+      ) {
+        return false;
+      }
+      const dischargeW = energy.batteryPowerW === null
+        ? 0
+        : Math.max(0, energy.batteryPowerW);
+      if (
+        !state?.isCharging &&
+        dischargeW > config.batteryDischargeToleranceW
+      ) {
+        return false;
+      }
+    }
     if (!state) return true;
     const voltage = SolarAllocator.resolveVoltage(state, energy, config);
     const phases = SolarAllocator.resolvePhases(state, config);

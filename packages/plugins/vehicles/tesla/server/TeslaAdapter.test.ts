@@ -252,6 +252,37 @@ describe("TeslaAdapter", () => {
       assertExists(req);
       expect(req.body).toContain("90");
     });
+
+    it("throws TeslaApiError when a command is rejected with software_update_in_progress", async () => {
+      responseOverrides.set(
+        `/api/1/vehicles/${VIN}/command/charge_stop`,
+        {
+          status: 200,
+          body: {
+            response: {
+              result: false,
+              reason:
+                "car could not execute command: software_update_in_progress",
+            },
+          },
+        },
+      );
+
+      const err = await adapter.stopCharging(
+        c("controller:battery_priority:stop"),
+      )
+        .then(
+          () => {
+            throw new Error("should not resolve");
+          },
+          (e: unknown) => e,
+        );
+      expect(err).toBeInstanceOf(TeslaApiError);
+      expect((err as TeslaApiError).statusCode).toBe(503);
+      expect((err as TeslaApiError).message).toContain(
+        "software_update_in_progress",
+      );
+    });
   });
 
   describe("isVehicleOnline", () => {

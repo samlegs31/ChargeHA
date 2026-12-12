@@ -1,7 +1,7 @@
 import { applyElectricalLimits } from "./ElectricalLimits.ts";
 import type { EnergyData, VehicleChargeState } from "../types.ts";
 import { SolarAllocator } from "./SolarAllocator.ts";
-import { DecisionChecks } from "./DecisionChecks.ts";
+import { DecisionChecks, formatBatterySocPct } from "./DecisionChecks.ts";
 import type { DecisionCheck } from "./DecisionChecks.ts";
 import { isScheduleActiveNow } from "./Schedules.ts";
 import type {
@@ -781,14 +781,19 @@ export class ControllerEngine {
       belowLimit,
     ));
 
-    if (belowLimit) {
+    if (belowLimit && energy.batterySoc !== null) {
+      const displaySoc = formatBatterySocPct(
+        energy.batterySoc,
+        config.batteryPriorityLimit,
+        true,
+      );
       return {
         decision: {
           action: state.isCharging ? "stop" : "none",
           reason: "battery_priority",
           detail: state.isCharging
-            ? `Stop — home battery below minimum SOC (${energy.batterySoc}% < ${config.batteryPriorityLimit}%)`
-            : `Waiting — home battery below minimum SOC (${energy.batterySoc}% < ${config.batteryPriorityLimit}%)`,
+            ? `Stop — home battery below minimum SOC (${displaySoc}% < ${config.batteryPriorityLimit}%)`
+            : `Waiting — home battery below minimum SOC (${displaySoc}% < ${config.batteryPriorityLimit}%)`,
           targetAmps: null,
         },
         checks,

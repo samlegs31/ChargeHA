@@ -1,6 +1,7 @@
 import { afterEach, describe, it } from "@std/testing/bdd";
 import { expect } from "@std/expect";
 import { assertExists } from "@std/assert";
+import { FakeTime } from "@std/testing/time";
 import type { CreateScheduleInput } from "../../db/types.ts";
 import {
   BASE_ENERGY,
@@ -277,6 +278,85 @@ describe("ChargeController — processAutoMode", () => {
       const log = await ctx.getLastLogParsed();
       expect(log?.action).toBe("none");
       expect(log?.actionDetail).toContain("below minimum SOC");
+    });
+
+    it("does not wake an asleep vehicle for solar while home battery is below minimum SOC and deduplicates rounded SOC logs", async () => {
+      using time = new FakeTime(Date.now());
+      ctx = await setupController(
+        { isCharging: false, isPluggedIn: true, batteryLevel: 66 },
+        "vacation",
+        {
+          ...BASE_ENERGY,
+          solarProductionW: 5000,
+          gridPowerW: 0,
+          homeConsumptionW: 500,
+          batteryPowerW: -4500,
+          batterySoc: 52.600001525878906,
+          lastUpdated: new Date().toISOString(),
+        },
+        {
+          battery_priority_enabled: "true",
+          battery_priority_limit: "90",
+        },
+      );
+
+      // Vehicle goes to sleep after initial cache seed
+      let online = false;
+      const adapter = ctx.adapter;
+      adapter.isVehicleOnline = () => Promise.resolve(online);
+      adapter.wakeVehicle = () => {
+        adapter.commands.push({ cmd: "wake" });
+        online = true;
+        adapter.state.isOnline = true;
+        return Promise.resolve(true);
+      };
+
+      // Advance past cache staleness (21 min) so requestState would wake if hasSolar were true
+      time.tick(21 * 60_000);
+      assertExists(ctx.poller.snapshot);
+      ctx.poller.snapshot.realtime = {
+        ...ctx.poller.snapshot.realtime,
+        batterySoc: 52.600001525878906,
+        lastUpdated: new Date().toISOString(),
+      };
+      await ctx.runOneLoop();
+
+      expect(ctx.adapter.commands).not.toContainEqual({ cmd: "wake" });
+      const firstLog = await ctx.getLastLogParsed();
+      expect(firstLog?.actionDetail).toBe(
+        "Waiting — home battery below minimum SOC (53% < 90%)",
+      );
+
+      // Sub-percent float jitter (52.7, 52.8, 52.9) all round to 53% -> deduplicated into 1 SQLite row
+      for (
+        const soc of [52.70000076293945, 52.80000305175781, 52.900001525878906]
+      ) {
+        time.tick(4_000);
+        ctx.poller.snapshot.realtime = {
+          ...ctx.poller.snapshot.realtime,
+          batterySoc: soc,
+          lastUpdated: new Date().toISOString(),
+        };
+        await ctx.runOneLoop();
+      }
+      expect(ctx.adapter.commands).not.toContainEqual({ cmd: "wake" });
+      const logsWhileWaiting = await ctx.db.logs.getControllerLogs({
+        limit: 50,
+        offset: 0,
+      });
+      expect(logsWhileWaiting.total).toBe(1);
+
+      // Once BYD reaches 90%, hasUsefulSolar turns true -> wakes once and starts charging
+      time.tick(61_000);
+      ctx.poller.snapshot.realtime = {
+        ...ctx.poller.snapshot.realtime,
+        batterySoc: 90,
+        lastUpdated: new Date().toISOString(),
+      };
+      await ctx.runOneLoop();
+
+      expect(ctx.adapter.commands).toContainEqual({ cmd: "wake" });
+      expect(ctx.adapter.commands).toContainEqual({ cmd: "start" });
     });
 
     it("skips with 'no energy data' when enabled but no energy snapshot", async () => {

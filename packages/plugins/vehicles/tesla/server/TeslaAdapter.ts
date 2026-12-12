@@ -476,6 +476,12 @@ export class TeslaAdapter implements VehicleAdapter {
         origin: ctx.origin,
         traceId: ctx.traceId,
       });
+      if (reason && /software_update_in_progress/i.test(reason)) {
+        throw new TeslaApiError(
+          `Vehicle cannot execute ${command}: ${reason}`,
+          503,
+        );
+      }
     }
     return { ok, reason };
   }
