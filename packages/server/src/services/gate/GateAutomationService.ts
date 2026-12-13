@@ -662,15 +662,33 @@ export class GateAutomationService {
       if (signal.connected) {
         v.lastSignalAt = isoNow;
       }
+      await this.vehicleManager.ingestTelemetryUpdate?.(signal.vin, {
+        receivedAtMs: nowMs,
+        connected: signal.connected,
+      });
       return;
     }
 
     v.connected = true;
     v.lastSignalAt = isoNow;
 
+    if (signal.type === "charging") {
+      await this.vehicleManager.ingestTelemetryUpdate?.(signal.vin, {
+        receivedAtMs: nowMs,
+        ...signal.update,
+      });
+      return;
+    }
+
     if (signal.type === "location") {
       v.latitude = signal.latitude;
       v.longitude = signal.longitude;
+
+      await this.vehicleManager.ingestTelemetryUpdate?.(signal.vin, {
+        receivedAtMs: nowMs,
+        latitude: signal.latitude,
+        longitude: signal.longitude,
+      });
 
       const zones = await this.resolveGeoZones();
       if (!zones) {
@@ -1187,9 +1205,23 @@ export class GateAutomationService {
       ca,
       exp,
       fields: {
+        // Gate automation (real-time departure & arrival)
         Gear: { interval_seconds: 1 },
         Location: { interval_seconds: 2 },
         VehicleSpeed: { interval_seconds: 1, minimum_delta: 0.5 },
+        // Solar charging telemetry (real-time zero-poll regulation)
+        DetailedChargeState: { interval_seconds: 2 },
+        BatteryLevel: { interval_seconds: 30, minimum_delta: 1 },
+        ChargeLimitSoc: { interval_seconds: 5, minimum_delta: 1 },
+        ChargeAmps: { interval_seconds: 2, minimum_delta: 1 },
+        ChargeCurrentRequest: { interval_seconds: 2, minimum_delta: 1 },
+        ChargeCurrentRequestMax: { interval_seconds: 30, minimum_delta: 1 },
+        ACChargingPower: { interval_seconds: 5, minimum_delta: 0.1 },
+        ChargerVoltage: { interval_seconds: 15, minimum_delta: 2 },
+        ChargerPhases: { interval_seconds: 30 },
+        ChargePortDoorOpen: { interval_seconds: 5 },
+        TimeToFullCharge: { interval_seconds: 60, minimum_delta: 0.05 },
+        ACChargingEnergyIn: { interval_seconds: 60, minimum_delta: 0.1 },
       },
     };
 

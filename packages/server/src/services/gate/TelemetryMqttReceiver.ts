@@ -1,7 +1,25 @@
 /// <reference lib="deno.ns" />
+import type {
+  DetailedChargeState,
+  VehicleTelemetryUpdate,
+} from "@chargeha/plugins/types";
 import type { Logger } from "../../lib/Logger.ts";
 
 export type NormalizedGear = "P" | "R" | "N" | "D";
+
+export type ChargingTelemetryFieldName =
+  | "DetailedChargeState"
+  | "BatteryLevel"
+  | "ChargeLimitSoc"
+  | "ChargeAmps"
+  | "ChargeCurrentRequest"
+  | "ChargeCurrentRequestMax"
+  | "ACChargingPower"
+  | "ChargerVoltage"
+  | "ChargerPhases"
+  | "ChargePortDoorOpen"
+  | "TimeToFullCharge"
+  | "ACChargingEnergyIn";
 
 export type TelemetrySignalEvent =
   | {
@@ -29,6 +47,13 @@ export type TelemetrySignalEvent =
     type: "connectivity";
     vin: string;
     connected: boolean;
+    receivedAtMs: number;
+  }
+  | {
+    type: "charging";
+    vin: string;
+    field: ChargingTelemetryFieldName;
+    update: Omit<VehicleTelemetryUpdate, "receivedAtMs">;
     receivedAtMs: number;
   };
 
@@ -110,6 +135,73 @@ export function parseTelemetrySpeed(
 }
 
 /**
+ * Normalize Tesla Fleet Telemetry `DetailedChargeState` across protobuf enum
+ * string formats (`"DetailedChargeStateCharging"` | `"Charging"` | `4`).
+ * Returns `null` for Unknown/Invalid/empty values so transient glitches never
+ * overwrite valid charging state.
+ */
+export function normalizeDetailedChargeState(
+  value: unknown,
+): DetailedChargeState | null {
+  if (typeof value === "number") {
+    switch (value) {
+      case 1:
+        return "Disconnected";
+      case 2:
+        return "NoPower";
+      case 3:
+        return "Starting";
+      case 4:
+        return "Charging";
+      case 5:
+        return "Complete";
+      case 6:
+        return "Stopped";
+      default:
+        return null;
+    }
+  }
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().replace(/^DetailedChargeState/, "");
+  switch (normalized) {
+    case "Disconnected":
+    case "NoPower":
+    case "Starting":
+    case "Charging":
+    case "Complete":
+    case "Stopped":
+      return normalized;
+    default:
+      return null;
+  }
+}
+
+function parseBoundedTelemetryNumber(
+  value: unknown,
+  min: number,
+  max: number,
+): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const n = typeof value === "number"
+    ? value
+    : typeof value === "string"
+    ? Number(value.trim())
+    : NaN;
+  if (!Number.isFinite(n) || n < min || n > max) return null;
+  return n;
+}
+
+function parseTelemetryBoolean(value: unknown): boolean | null {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "string") {
+    const trimmed = value.trim().toLowerCase();
+    if (trimmed === "true") return true;
+    if (trimmed === "false") return false;
+  }
+  return null;
+}
+
+/**
  * Parse an MQTT topic and JSON payload emitted by `tesla/fleet-telemetry`'s
  * `datastore/mqtt` producer:
  * - `<topicBase>/<VIN>/v/<FieldName>`
@@ -186,6 +278,139 @@ export function parseFleetTelemetryMqttMessage(
           vin: normalizedVin,
           speedKmh: speed.speedKmh,
           speedMph: speed.speedMph,
+          receivedAtMs: nowMs,
+        };
+      }
+      case "DetailedChargeState": {
+        const state = normalizeDetailedChargeState(parsed);
+        if (!state) return null;
+        return {
+          type: "charging",
+          vin: normalizedVin,
+          field,
+          update: { detailedChargeState: state },
+          receivedAtMs: nowMs,
+        };
+      }
+      case "BatteryLevel": {
+        const n = parseBoundedTelemetryNumber(parsed, 0, 100);
+        if (n === null) return null;
+        return {
+          type: "charging",
+          vin: normalizedVin,
+          field,
+          update: { batteryLevel: Math.round(n) },
+          receivedAtMs: nowMs,
+        };
+      }
+      case "ChargeLimitSoc": {
+        const n = parseBoundedTelemetryNumber(parsed, 50, 100);
+        if (n === null) return null;
+        return {
+          type: "charging",
+          vin: normalizedVin,
+          field,
+          update: { chargeLimit: Math.round(n) },
+          receivedAtMs: nowMs,
+        };
+      }
+      case "ChargeAmps": {
+        const n = parseBoundedTelemetryNumber(parsed, 0, 100);
+        if (n === null) return null;
+        return {
+          type: "charging",
+          vin: normalizedVin,
+          field,
+          update: { chargeAmpsActual: Math.round(n) },
+          receivedAtMs: nowMs,
+        };
+      }
+      case "ChargeCurrentRequest": {
+        const n = parseBoundedTelemetryNumber(parsed, 0, 100);
+        if (n === null) return null;
+        return {
+          type: "charging",
+          vin: normalizedVin,
+          field,
+          update: { chargeAmpsRequested: Math.round(n) },
+          receivedAtMs: nowMs,
+        };
+      }
+      case "ChargeCurrentRequestMax": {
+        const n = parseBoundedTelemetryNumber(parsed, 0, 100);
+        if (n === null) return null;
+        return {
+          type: "charging",
+          vin: normalizedVin,
+          field,
+          update: { chargeAmpsMax: Math.round(n) },
+          receivedAtMs: nowMs,
+        };
+      }
+      case "ACChargingPower": {
+        const n = parseBoundedTelemetryNumber(parsed, 0, 50);
+        if (n === null) return null;
+        return {
+          type: "charging",
+          vin: normalizedVin,
+          field,
+          update: { acChargingPowerKw: Math.round(n * 100) / 100 },
+          receivedAtMs: nowMs,
+        };
+      }
+      case "ChargerVoltage": {
+        const n = parseBoundedTelemetryNumber(parsed, 0, 600);
+        if (n === null) return null;
+        return {
+          type: "charging",
+          vin: normalizedVin,
+          field,
+          update: { chargerVoltage: Math.round(n) },
+          receivedAtMs: nowMs,
+        };
+      }
+      case "ChargerPhases": {
+        const n = parseBoundedTelemetryNumber(parsed, 1, 3);
+        if (n === null) return null;
+        return {
+          type: "charging",
+          vin: normalizedVin,
+          field,
+          update: { chargerPhases: Math.round(n) },
+          receivedAtMs: nowMs,
+        };
+      }
+      case "ChargePortDoorOpen": {
+        const open = parseTelemetryBoolean(parsed);
+        if (open === null) return null;
+        return {
+          type: "charging",
+          vin: normalizedVin,
+          field,
+          update: { chargePortOpen: open },
+          receivedAtMs: nowMs,
+        };
+      }
+      case "TimeToFullCharge": {
+        // Tesla Fleet Telemetry reports TimeToFullCharge in hours.
+        const hours = parseBoundedTelemetryNumber(parsed, 0, 240);
+        if (hours === null) return null;
+        return {
+          type: "charging",
+          vin: normalizedVin,
+          field,
+          update: { minutesToFull: Math.round(hours * 60) },
+          receivedAtMs: nowMs,
+        };
+      }
+      case "ACChargingEnergyIn": {
+        const kwh = parseBoundedTelemetryNumber(parsed, 0, 500);
+        if (kwh === null) return null;
+        return {
+          type: "charging",
+          vin: normalizedVin,
+          field,
+          update: { energyAddedKwh: Math.round(kwh * 100) / 100 },
           receivedAtMs: nowMs,
         };
       }

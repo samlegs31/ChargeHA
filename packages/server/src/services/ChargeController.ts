@@ -166,6 +166,10 @@ export class ChargeController {
         () => this.requestEarlyCycle(),
       ),
       this.eventEmitter.subscribe(
+        "vehicle_telemetry_changed",
+        () => this.requestEarlyCycle(),
+      ),
+      this.eventEmitter.subscribe(
         "config_changed",
         () => this.requestEarlyCycle(),
       ),

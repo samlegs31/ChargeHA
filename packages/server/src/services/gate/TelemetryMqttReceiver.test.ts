@@ -172,4 +172,183 @@ describe("TelemetryMqttReceiver & Fleet Telemetry signal parser", () => {
       await receiver.stop();
     }
   });
+
+  it("parses all 12 Tesla Fleet Telemetry charging fields accurately", () => {
+    const vin = "5YJ3E1EA1PF000001";
+    expect(
+      parseFleetTelemetryMqttMessage(
+        `evsolar/${vin}/v/DetailedChargeState`,
+        JSON.stringify("DetailedChargeStateCharging"),
+        "evsolar",
+        1000,
+      ),
+    ).toEqual({
+      type: "charging",
+      vin,
+      field: "DetailedChargeState",
+      update: { detailedChargeState: "Charging" },
+      receivedAtMs: 1000,
+    });
+
+    expect(
+      parseFleetTelemetryMqttMessage(
+        `evsolar/${vin}/v/DetailedChargeState`,
+        JSON.stringify("DetailedChargeStateUnknown"),
+        "evsolar",
+        1000,
+      ),
+    ).toBeNull();
+
+    expect(
+      parseFleetTelemetryMqttMessage(
+        `evsolar/${vin}/v/BatteryLevel`,
+        "72.6",
+        "evsolar",
+        1000,
+      ),
+    ).toMatchObject({
+      type: "charging",
+      field: "BatteryLevel",
+      update: { batteryLevel: 73 },
+    });
+
+    expect(
+      parseFleetTelemetryMqttMessage(
+        `evsolar/${vin}/v/ChargeLimitSoc`,
+        "80",
+        "evsolar",
+        1000,
+      ),
+    ).toMatchObject({
+      type: "charging",
+      field: "ChargeLimitSoc",
+      update: { chargeLimit: 80 },
+    });
+
+    expect(
+      parseFleetTelemetryMqttMessage(
+        `evsolar/${vin}/v/ChargeAmps`,
+        "14",
+        "evsolar",
+        1000,
+      ),
+    ).toMatchObject({
+      type: "charging",
+      field: "ChargeAmps",
+      update: { chargeAmpsActual: 14 },
+    });
+
+    expect(
+      parseFleetTelemetryMqttMessage(
+        `evsolar/${vin}/v/ChargeCurrentRequest`,
+        "16",
+        "evsolar",
+        1000,
+      ),
+    ).toMatchObject({
+      type: "charging",
+      field: "ChargeCurrentRequest",
+      update: { chargeAmpsRequested: 16 },
+    });
+
+    expect(
+      parseFleetTelemetryMqttMessage(
+        `evsolar/${vin}/v/ChargeCurrentRequestMax`,
+        "32",
+        "evsolar",
+        1000,
+      ),
+    ).toMatchObject({
+      type: "charging",
+      field: "ChargeCurrentRequestMax",
+      update: { chargeAmpsMax: 32 },
+    });
+
+    expect(
+      parseFleetTelemetryMqttMessage(
+        `evsolar/${vin}/v/ACChargingPower`,
+        "3.68",
+        "evsolar",
+        1000,
+      ),
+    ).toMatchObject({
+      type: "charging",
+      field: "ACChargingPower",
+      update: { acChargingPowerKw: 3.68 },
+    });
+
+    expect(
+      parseFleetTelemetryMqttMessage(
+        `evsolar/${vin}/v/ChargerVoltage`,
+        "231.4",
+        "evsolar",
+        1000,
+      ),
+    ).toMatchObject({
+      type: "charging",
+      field: "ChargerVoltage",
+      update: { chargerVoltage: 231 },
+    });
+
+    expect(
+      parseFleetTelemetryMqttMessage(
+        `evsolar/${vin}/v/ChargerPhases`,
+        "0",
+        "evsolar",
+        1000,
+      ),
+    ).toBeNull();
+    expect(
+      parseFleetTelemetryMqttMessage(
+        `evsolar/${vin}/v/ChargerPhases`,
+        "1",
+        "evsolar",
+        1000,
+      ),
+    ).toMatchObject({
+      type: "charging",
+      field: "ChargerPhases",
+      update: { chargerPhases: 1 },
+    });
+
+    expect(
+      parseFleetTelemetryMqttMessage(
+        `evsolar/${vin}/v/ChargePortDoorOpen`,
+        "true",
+        "evsolar",
+        1000,
+      ),
+    ).toMatchObject({
+      type: "charging",
+      field: "ChargePortDoorOpen",
+      update: { chargePortOpen: true },
+    });
+
+    // TimeToFullCharge is reported in hours -> converted to minutes
+    expect(
+      parseFleetTelemetryMqttMessage(
+        `evsolar/${vin}/v/TimeToFullCharge`,
+        "1.5",
+        "evsolar",
+        1000,
+      ),
+    ).toMatchObject({
+      type: "charging",
+      field: "TimeToFullCharge",
+      update: { minutesToFull: 90 },
+    });
+
+    expect(
+      parseFleetTelemetryMqttMessage(
+        `evsolar/${vin}/v/ACChargingEnergyIn`,
+        "12.345",
+        "evsolar",
+        1000,
+      ),
+    ).toMatchObject({
+      type: "charging",
+      field: "ACChargingEnergyIn",
+      update: { energyAddedKwh: 12.35 },
+    });
+  });
 });

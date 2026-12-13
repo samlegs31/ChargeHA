@@ -92,6 +92,7 @@ function createFakeHarness(opts?: {
     [VIN_FRIDAY]: { latitude: GATE_COORDS.lat, longitude: GATE_COORDS.lng },
   };
 
+  const telemetryForwarded: Array<{ vin: string; update: unknown }> = [];
   const vehicleManager = {
     getState: (id: string) => {
       const gps = historicalGps[id];
@@ -102,10 +103,20 @@ function createFakeHarness(opts?: {
         longitude: gps.longitude,
       });
     },
+    ingestTelemetryUpdate: (vin: string, update: unknown) => {
+      telemetryForwarded.push({ vin, update });
+      return Promise.resolve(null);
+    },
   } as unknown as VehicleManager;
 
+  const syncedSpecs: unknown[] = [];
   const vehicleRegistry = {
-    getAll: () => [],
+    getAll: () => [{
+      syncFleetTelemetry: (spec: unknown) => {
+        syncedSpecs.push(spec);
+        return Promise.resolve([]);
+      },
+    }],
   } as unknown as VehiclePluginRegistry;
 
   let doorBirdOpenCalls = 0;
@@ -153,6 +164,8 @@ function createFakeHarness(opts?: {
     rebuildService: buildService,
     getDoorBirdCalls: () => doorBirdOpenCalls,
     getPersistedJson: () => pluginConfig.get("runtime.gate_state_v1") ?? null,
+    getTelemetryForwarded: () => telemetryForwarded,
+    getSyncedSpecs: () => syncedSpecs,
     advanceSeconds: (sec: number) => {
       currentTimeMs += sec * 1000;
       return currentTimeMs;
@@ -662,5 +675,90 @@ describe("GateAutomationService state machine & safety invariants", () => {
     });
     expect(h.getDoorBirdCalls()).toBe(2);
     expect((await h.service.getStatus()).vehicles[0].state).toBe("LEAVING");
+  });
+
+  it("8. Transfère la télémétrie charge/location/connectivity vers VehicleManager sans ouvrir le portail", async () => {
+    const h = createFakeHarness({ dryRun: false });
+    await h.service.initFromDatabase();
+
+    await h.service.handleSignal({
+      type: "charging",
+      vin: VIN_FRIDAY,
+      field: "DetailedChargeState",
+      update: { detailedChargeState: "Charging" },
+      receivedAtMs: h.nowMs(),
+    });
+    await h.service.handleSignal({
+      type: "charging",
+      vin: VIN_FRIDAY,
+      field: "ChargeAmps",
+      update: { chargeAmpsActual: 14 },
+      receivedAtMs: h.advanceSeconds(2),
+    });
+
+    expect(h.getDoorBirdCalls()).toBe(0);
+    expect(h.getTelemetryForwarded()).toHaveLength(2);
+    expect(h.getTelemetryForwarded()[0]).toMatchObject({
+      vin: VIN_FRIDAY,
+      update: { detailedChargeState: "Charging" },
+    });
+    expect(h.getTelemetryForwarded()[1]).toMatchObject({
+      vin: VIN_FRIDAY,
+      update: { chargeAmpsActual: 14 },
+    });
+  });
+
+  it("9. syncFleetTelemetry s'abonne aux 3 champs portail + 12 champs charge solaire", async () => {
+    const synced: unknown[] = [];
+    const svc = new GateAutomationService(
+      {
+        getConfig: () => Promise.resolve(null),
+        getPluginConfig: () => Promise.resolve(null),
+        setPluginConfig: () => Promise.resolve(),
+        getVehicles: () => Promise.resolve([]),
+      } as unknown as AppDatabase,
+      {} as unknown as VehicleManager,
+      {
+        getAll: () => [{
+          syncFleetTelemetry: (spec: unknown) => {
+            synced.push(spec);
+            return Promise.resolve([]);
+          },
+        }],
+      } as unknown as VehiclePluginRegistry,
+      new DoorBirdClient({
+        host: "",
+        user: "",
+        password: "",
+        relay: "1",
+        timeoutMs: 3000,
+      }),
+      new Logger("GateTest", "error"),
+      {
+        telemetryPublicHost: "chargeha.example.ts.net",
+        telemetryPublicPort: 8443,
+        telemetryCaPem:
+          "-----BEGIN CERTIFICATE-----\nFAKE\n-----END CERTIFICATE-----",
+      },
+    );
+    await svc.syncFleetTelemetry();
+    const spec = synced[0] as { fields: Record<string, unknown> };
+    expect(Object.keys(spec.fields).sort()).toEqual([
+      "ACChargingEnergyIn",
+      "ACChargingPower",
+      "BatteryLevel",
+      "ChargeAmps",
+      "ChargeCurrentRequest",
+      "ChargeCurrentRequestMax",
+      "ChargeLimitSoc",
+      "ChargePortDoorOpen",
+      "ChargerPhases",
+      "ChargerVoltage",
+      "DetailedChargeState",
+      "Gear",
+      "Location",
+      "TimeToFullCharge",
+      "VehicleSpeed",
+    ]);
   });
 });

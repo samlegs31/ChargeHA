@@ -121,11 +121,16 @@ export class TeslaVehiclePlugin implements VehiclePlugin {
       this.deps.dbLog,
     );
     const key = `vehicle_appearance.${row.id}`;
-    return new TeslaVehicleMiddleware(adapter, this.deps.log, {
-      initial: parseAppearance(await this.deps.getConfig(key)),
-      save: (appearance) =>
-        this.deps.setConfig(key, JSON.stringify(appearance)),
-    });
+    return new TeslaVehicleMiddleware(
+      adapter,
+      this.deps.log,
+      {
+        initial: parseAppearance(await this.deps.getConfig(key)),
+        save: (appearance) =>
+          this.deps.setConfig(key, JSON.stringify(appearance)),
+      },
+      { vehicleId: row.id, vehicleName: row.name },
+    );
   }
 
   async importChargingHistory(vehicleId: string, from: string, to: string) {

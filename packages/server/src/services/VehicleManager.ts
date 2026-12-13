@@ -15,6 +15,7 @@ import type { VehiclePluginRegistry } from "@chargeha/server/bootstrap/VehiclePl
 import type {
   VehicleMiddleware,
   VehicleRequestContext,
+  VehicleTelemetryUpdate,
 } from "@chargeha/plugins/types";
 import { parseDecisionInputs } from "../db/Serialization.ts";
 import { isHome, parseHomeCoords } from "@chargeha/shared/geo";
@@ -356,6 +357,68 @@ export class VehicleManager {
 
   isVehicleAwake(vehicleId: string): boolean {
     return this.vehicles.get(vehicleId)?.middleware.online ?? false;
+  }
+
+  /**
+   * Ingest a passive real-time push update from Tesla Fleet Telemetry.
+   * Updates middleware cache, runs plug/home transition detection, clears
+   * stale fetch errors, pushes `vehicle_update` to SSE clients, and wakes
+   * ChargeController on significant charging transitions — with zero REST
+   * calls and zero vehicle wakes.
+   */
+  async ingestTelemetryUpdate(
+    vehicleId: string,
+    update: VehicleTelemetryUpdate,
+  ): Promise<VehicleChargeState | null> {
+    const resolvedId = this.vehicles.has(vehicleId)
+      ? vehicleId
+      : [...this.vehicles.keys()].find(
+        (id) => id.toUpperCase() === vehicleId.toUpperCase(),
+      );
+    if (!resolvedId) return null;
+
+    const entry = this.vehicles.get(resolvedId);
+    if (!entry?.middleware.applyTelemetryUpdate) return null;
+
+    const previous = entry.middleware.getCachedState();
+    const raw = entry.middleware.applyTelemetryUpdate(update);
+    if (!raw) return null;
+
+    const state = await this.wrapWithIsHome(raw);
+    this.detectTransitions(resolvedId, state);
+
+    const hasChargingField = update.detailedChargeState !== undefined ||
+      update.batteryLevel !== undefined ||
+      update.chargeLimit !== undefined ||
+      update.chargeAmpsActual !== undefined ||
+      update.chargeAmpsRequested !== undefined ||
+      update.acChargingPowerKw !== undefined;
+    if (hasChargingField) {
+      this.fetchErrors.delete(resolvedId);
+      const stored = this.vehicleErrors.get(resolvedId);
+      if (stored?.source === "fetch") this.clearVehicleError(resolvedId);
+    }
+
+    if (this.lastEmittedUpdatedAt.get(resolvedId) !== state.lastUpdated) {
+      this.lastEmittedUpdatedAt.set(resolvedId, state.lastUpdated);
+      this.eventEmitter.emit("vehicle_update", state);
+    }
+
+    const significantChange = previous !== null && (
+      previous.isCharging !== state.isCharging ||
+      previous.chargeLimit !== state.chargeLimit ||
+      previous.chargeAmps !== state.chargeAmps
+    );
+    if (
+      significantChange && !(await isExternallyControlled(this.db, resolvedId))
+    ) {
+      this.eventEmitter.emit("vehicle_telemetry_changed", {
+        vehicleId: resolvedId,
+        vehicleName: state.vehicleName,
+      });
+    }
+
+    return state;
   }
 
   // ── Commands ──────────────────────────────────────────────────────────

@@ -11,6 +11,7 @@ import type {
 import type {
   VehicleMiddleware,
   VehicleRequestContext,
+  VehicleTelemetryUpdate,
 } from "../../../types.ts";
 import type { Logger } from "@chargeha/server/lib/Logger";
 import { TeslaApiStrategy, WAKE_COOLDOWN_MS } from "./TeslaApiStrategy.ts";
@@ -40,6 +41,17 @@ const SOFTWARE_UPDATE_BACKOFF_MS = 10 * 60_000;
 const MAX_FAST_UNPLUGGED_FETCHES = 2;
 const SLEEP_ALLOWANCE_UNPLUGGED_MS = 20 * 60_000;
 
+// Real-time Fleet Telemetry stream parameters:
+// - After a command, wait up to 15s for the live telemetry stream to confirm
+//   the new current/state before falling back to a REST vehicle_data call.
+// - While actively charging on Fleet Telemetry, fall back to REST if no packet
+//   arrives for 90s; while connected and idle, allow up to 10 min of silence.
+const COMMAND_TELEMETRY_GRACE_MS = 15_000;
+const TELEMETRY_CHARGING_STALE_MS = 90_000;
+const TELEMETRY_IDLE_STALE_MS = 10 * 60_000;
+const DEFAULT_MIN_CHARGE_AMPS = 5;
+const DEFAULT_MAX_CHARGE_AMPS = 32;
+
 type TeslaCachedState = Omit<AdapterVehicleChargeState, "isOnline"> & {
   /** Sensed Tesla AC input current. chargeAmps remains the control target. */
   chargeAmpsActual?: number;
@@ -68,6 +80,11 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
   private apiBlockedUntilMs = 0;
   private apiBlockedError: Error | null = null;
   private consecutiveOnlineUnpluggedFetches = 0;
+  private telemetryConnected = false;
+  private lastTelemetryAtMs = 0;
+  private lastChargingTelemetryAtMs = 0;
+  private pendingCommandTelemetrySinceMs: number | null = null;
+  private pendingTelemetryFields: Partial<VehicleTelemetryUpdate> = {};
 
   private appearance: TeslaAppearance;
 
@@ -75,6 +92,7 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
     adapter: VehicleAdapter,
     logger: Logger,
     private appearanceStore?: AppearanceStore,
+    private vehicleMeta?: { vehicleId: string; vehicleName: string },
   ) {
     this.appearance = appearanceStore?.initial ?? {};
     this.adapter = adapter;
@@ -110,6 +128,250 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
     this.cachedState = rest;
   }
 
+  /**
+   * Apply a passive real-time push update from Tesla Fleet Telemetry.
+   * Updates cached charging/location state and online status at zero Fleet API
+   * cost without ever waking sleeping vehicles.
+   */
+  applyTelemetryUpdate(
+    update: VehicleTelemetryUpdate,
+  ): AdapterVehicleChargeState | null {
+    const nowMs = update.receivedAtMs;
+
+    if (update.connected === false) {
+      this.telemetryConnected = false;
+      this.clearOnlineConfirmation();
+      return null;
+    }
+
+    const hasChargingField = update.detailedChargeState !== undefined ||
+      update.batteryLevel !== undefined ||
+      update.chargeLimit !== undefined ||
+      update.chargeAmpsActual !== undefined ||
+      update.chargeAmpsRequested !== undefined ||
+      update.chargeAmpsMax !== undefined ||
+      update.acChargingPowerKw !== undefined ||
+      update.chargerVoltage !== undefined ||
+      update.chargerPhases !== undefined ||
+      update.chargePortOpen !== undefined ||
+      update.minutesToFull !== undefined ||
+      update.energyAddedKwh !== undefined;
+    const hasLocationField = update.latitude !== undefined &&
+      update.longitude !== undefined;
+
+    if (update.connected === true || hasChargingField || hasLocationField) {
+      this.telemetryConnected = true;
+      this.lastTelemetryAtMs = Math.max(this.lastTelemetryAtMs, nowMs);
+      this.lastOnlineCheckError = null;
+      this.markOnlineConfirmed(nowMs);
+    }
+
+    if (hasChargingField) {
+      this.lastChargingTelemetryAtMs = Math.max(
+        this.lastChargingTelemetryAtMs,
+        nowMs,
+      );
+    }
+
+    if (!hasChargingField && !hasLocationField) {
+      return this.cachedState ? this.getCachedState() : null;
+    }
+
+    // Buffer incoming fields so cold boot can assemble a safe baseline once
+    // all essential charging values arrive.
+    this.pendingTelemetryFields = {
+      ...this.pendingTelemetryFields,
+      ...update,
+    };
+
+    if (!this.cachedState) {
+      const buf = this.pendingTelemetryFields;
+      if (
+        buf.detailedChargeState === undefined ||
+        buf.batteryLevel === undefined ||
+        buf.chargeLimit === undefined
+      ) {
+        return null;
+      }
+      this.cachedState = {
+        vehicleId: this.vehicleMeta?.vehicleId ?? "",
+        vehicleName: this.vehicleMeta?.vehicleName ?? "Tesla",
+        batteryLevel: buf.batteryLevel,
+        chargeLimit: buf.chargeLimit,
+        isCharging: false,
+        isPluggedIn: false,
+        chargeAmps: buf.chargeAmpsRequested ?? buf.chargeAmpsActual ?? 0,
+        chargeAmpsActual: buf.chargeAmpsActual ?? 0,
+        chargeAmpsMax: buf.chargeAmpsMax ?? DEFAULT_MAX_CHARGE_AMPS,
+        chargeAmpsMin: DEFAULT_MIN_CHARGE_AMPS,
+        chargePowerKw: buf.acChargingPowerKw ?? 0,
+        chargerVoltage: buf.chargerVoltage ?? 0,
+        chargerPhases: buf.chargerPhases ?? 1,
+        energyAddedKwh: buf.energyAddedKwh ?? 0,
+        minutesToFull: buf.minutesToFull ?? 0,
+        chargePortOpen: buf.chargePortOpen ?? false,
+        lastUpdated: new Date(nowMs).toISOString(),
+        latitude: buf.latitude ?? null,
+        longitude: buf.longitude ?? null,
+      };
+      // Apply the full buffered snapshot through the normal field merger below.
+      return this.mergeTelemetryFieldsIntoCache(buf, nowMs, true);
+    }
+
+    return this.mergeTelemetryFieldsIntoCache(update, nowMs, hasChargingField);
+  }
+
+  private mergeTelemetryFieldsIntoCache(
+    update: Partial<VehicleTelemetryUpdate>,
+    nowMs: number,
+    hasChargingField: boolean,
+  ): AdapterVehicleChargeState | null {
+    if (!this.cachedState) return null;
+    const next: TeslaCachedState = { ...this.cachedState };
+
+    if (update.batteryLevel !== undefined) {
+      next.batteryLevel = update.batteryLevel;
+    }
+    if (update.chargeLimit !== undefined) {
+      next.chargeLimit = update.chargeLimit;
+    }
+    if (update.chargeAmpsRequested !== undefined) {
+      next.chargeAmps = update.chargeAmpsRequested;
+    }
+    if (update.chargeAmpsActual !== undefined) {
+      next.chargeAmpsActual = update.chargeAmpsActual;
+    }
+    if (update.chargeAmpsMax !== undefined) {
+      next.chargeAmpsMax = update.chargeAmpsMax;
+    }
+    if (update.chargerVoltage !== undefined) {
+      next.chargerVoltage = update.chargerVoltage;
+    }
+    if (update.chargerPhases !== undefined && update.chargerPhases >= 1) {
+      next.chargerPhases = update.chargerPhases;
+    }
+    if (update.chargePortOpen !== undefined) {
+      next.chargePortOpen = update.chargePortOpen;
+    }
+    if (update.minutesToFull !== undefined) {
+      next.minutesToFull = update.minutesToFull;
+    }
+    if (update.energyAddedKwh !== undefined) {
+      next.energyAddedKwh = update.energyAddedKwh;
+    }
+    if (update.latitude !== undefined && update.longitude !== undefined) {
+      next.latitude = update.latitude;
+      next.longitude = update.longitude;
+    }
+
+    if (update.detailedChargeState !== undefined) {
+      switch (update.detailedChargeState) {
+        case "Disconnected":
+          next.isPluggedIn = false;
+          next.isCharging = false;
+          next.chargeAmpsActual = 0;
+          next.chargePowerKw = 0;
+          next.minutesToFull = 0;
+          break;
+        case "NoPower":
+        case "Stopped":
+        case "Complete":
+          next.isPluggedIn = true;
+          next.isCharging = false;
+          next.chargeAmpsActual = 0;
+          next.chargePowerKw = 0;
+          next.minutesToFull = 0;
+          break;
+        case "Starting":
+        case "Charging":
+          next.isPluggedIn = true;
+          next.isCharging = true;
+          break;
+        case "Unknown":
+          break;
+      }
+    }
+
+    // Update live charging power from ACChargingPower or V * A * phases.
+    if (update.acChargingPowerKw !== undefined) {
+      if (update.acChargingPowerKw > 0.1) {
+        next.chargePowerKw = update.acChargingPowerKw;
+        next.isCharging = true;
+        next.isPluggedIn = true;
+      } else {
+        next.chargePowerKw = next.isCharging ? update.acChargingPowerKw : 0;
+      }
+    } else if (
+      update.chargeAmpsActual !== undefined ||
+      update.chargerVoltage !== undefined ||
+      update.chargerPhases !== undefined
+    ) {
+      const actual = next.chargeAmpsActual ?? 0;
+      const phases = next.chargerPhases >= 1 ? next.chargerPhases : 1;
+      next.chargePowerKw = Math.round(
+        actual * next.chargerVoltage * phases / 10,
+      ) / 100;
+    }
+
+    if (
+      update.detailedChargeState === undefined &&
+      update.chargeAmpsActual !== undefined &&
+      update.chargeAmpsActual > 0
+    ) {
+      next.isCharging = true;
+      next.isPluggedIn = true;
+    }
+
+    if (!next.chargeAmpsMin || next.chargeAmpsMin <= 0) {
+      next.chargeAmpsMin = DEFAULT_MIN_CHARGE_AMPS;
+    }
+    if (next.isPluggedIn) {
+      this.consecutiveOnlineUnpluggedFetches = 0;
+    }
+
+    next.lastUpdated = new Date(nowMs).toISOString();
+    this.cachedState = next;
+
+    if (hasChargingField) {
+      this.lastFetchAtMs = Math.max(this.lastFetchAtMs, nowMs);
+      if (
+        this.pendingCommandTelemetrySinceMs !== null &&
+        nowMs >= this.pendingCommandTelemetrySinceMs
+      ) {
+        this.pendingCommandTelemetrySinceMs = null;
+      }
+    }
+
+    return this.getCachedState();
+  }
+
+  private hasFreshTelemetryStream(now = Date.now()): boolean {
+    if (
+      !this.telemetryConnected ||
+      !this.cachedState ||
+      this.lastChargingTelemetryAtMs <= 0
+    ) {
+      return false;
+    }
+    if (this.pendingCommandTelemetrySinceMs !== null) {
+      return (now - this.pendingCommandTelemetrySinceMs) <
+        COMMAND_TELEMETRY_GRACE_MS;
+    }
+    const maxSilenceMs = this.cachedState.isCharging
+      ? TELEMETRY_CHARGING_STALE_MS
+      : TELEMETRY_IDLE_STALE_MS;
+    return (now - this.lastTelemetryAtMs) < maxSilenceMs;
+  }
+
+  private markAwaitingPostCommandTelemetry(): void {
+    this.lastFetchAtMs = 0;
+    if (this.telemetryConnected && this.lastChargingTelemetryAtMs > 0) {
+      this.pendingCommandTelemetrySinceMs = Date.now();
+    } else {
+      this.pendingCommandTelemetrySinceMs = null;
+    }
+  }
+
   async requestState(
     context: VehicleRequestContext,
   ): Promise<AdapterVehicleChargeState | null> {
@@ -117,6 +379,13 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
       `requestState origin=${context.origin} solar=${context.hasSolar} schedule=${context.hasSchedule} blockout=${context.hasBlockout} forceRefresh=${!!context
         .forceRefresh}`,
     );
+
+    if (!context.forceRefresh && this.hasFreshTelemetryStream()) {
+      this.logger.debug(
+        "Fleet Telemetry stream fresh — serving live pushed state without REST poll",
+      );
+      return this.getCachedState();
+    }
 
     // Adapter errors (network failures, 5xx, auth expiry) propagate up to
     // VehicleManager, which reports them as a fetch error on the dashboard
@@ -231,7 +500,7 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
           ...this.cachedState,
           chargeAmps: safeAmps,
         };
-        this.lastFetchAtMs = 0;
+        this.markAwaitingPostCommandTelemetry();
       }
 
       return await this.adapter.startCharging(ctx);
@@ -246,14 +515,16 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
 
     if (ok && this.cachedState) {
       // Keep the UI responsive, but do not pretend this is fresh telemetry.
-      // Invalidating lastFetchAtMs forces the next controller pass to read
-      // vehicle_data and confirm the real current/power/ETA.
+      // When Fleet Telemetry is connected, wait up to 15s for the live push
+      // before falling back to a REST vehicle_data fetch.
       this.cachedState = {
         ...this.cachedState,
         isCharging: true,
       };
-      this.lastFetchAtMs = 0;
-      this.logger.debug("startCharging accepted — telemetry refresh required");
+      this.markAwaitingPostCommandTelemetry();
+      this.logger.debug(
+        "startCharging accepted — awaiting telemetry confirmation",
+      );
     } else if (!ok) {
       await this.refreshCacheAfterRejection(withSuffix(ctx, "post-reject"));
     }
@@ -269,7 +540,7 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
       chargeAmps: 0,
       chargeAmpsActual: 0,
     };
-    this.lastFetchAtMs = 0;
+    this.markAwaitingPostCommandTelemetry();
   }
 
   async stopCharging(ctx: CallContext): Promise<boolean> {
@@ -382,7 +653,7 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
         ...this.cachedState,
         chargeAmps: effectiveAmps,
       };
-      this.lastFetchAtMs = 0;
+      this.markAwaitingPostCommandTelemetry();
       this.logger.debug(
         `setChargeAmps accepted — target=${effectiveAmps}A, live telemetry unchanged`,
       );
@@ -421,7 +692,7 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
           ...this.cachedState,
           chargeAmps: safeAmps,
         };
-        this.lastFetchAtMs = 0;
+        this.markAwaitingPostCommandTelemetry();
       }
 
       ok = await this.adapter.setChargeLimit(percent, ctx);
@@ -434,9 +705,9 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
         ...this.cachedState,
         chargeLimit: percent,
       };
-      this.lastFetchAtMs = 0;
+      this.markAwaitingPostCommandTelemetry();
       this.logger.debug(
-        `setChargeLimit accepted — target=${percent}%, telemetry refresh required`,
+        `setChargeLimit accepted — target=${percent}%, awaiting telemetry confirmation`,
       );
     } else if (!ok) {
       await this.refreshCacheAfterRejection(withSuffix(ctx, "post-reject"));
@@ -668,6 +939,7 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
 
     const now = Date.now();
     this.lastFetchAtMs = now;
+    this.pendingCommandTelemetrySinceMs = null;
     if (state.isOnline) {
       this.markOnlineConfirmed(now);
       if (!state.isPluggedIn) {

@@ -738,4 +738,163 @@ describe("TeslaVehicleMiddleware", () => {
       expect(adapter.isVehicleOnlineCalls).toBe(1);
     });
   });
+
+  describe("Fleet Telemetry live charging bridge", () => {
+    it("serves fresh pushed telemetry with zero REST polls and falls back automatically on silence or disconnect", async () => {
+      middleware.seedState(
+        buildVehicleChargeState({
+          isOnline: false,
+          isPluggedIn: false,
+          isCharging: false,
+          batteryLevel: 60,
+          chargeLimit: 80,
+          chargeAmps: 0,
+          chargeAmpsMax: 32,
+          chargerVoltage: 230,
+          chargerPhases: 1,
+        }),
+      );
+
+      // Car connects & streams live charging telemetry
+      middleware.applyTelemetryUpdate({
+        receivedAtMs: Date.now(),
+        connected: true,
+      });
+      const pushed = middleware.applyTelemetryUpdate({
+        receivedAtMs: Date.now(),
+        detailedChargeState: "Charging",
+        batteryLevel: 62,
+        chargeLimit: 85,
+        chargeAmpsActual: 14,
+        chargeAmpsRequested: 16,
+        chargerVoltage: 230,
+        chargerPhases: 1,
+        acChargingPowerKw: 3.22,
+        minutesToFull: 90,
+      });
+      expect(pushed?.isOnline).toBe(true);
+      expect(pushed?.isPluggedIn).toBe(true);
+      expect(pushed?.isCharging).toBe(true);
+      expect(pushed?.batteryLevel).toBe(62);
+      expect(pushed?.chargeLimit).toBe(85);
+      expect(pushed?.chargeAmps).toBe(16);
+      expect(pushed?.chargeAmpsActual).toBe(14);
+      expect(pushed?.chargePowerKw).toBe(3.22);
+      expect(pushed?.minutesToFull).toBe(90);
+
+      // Repeated controller requestState() calls make ZERO REST calls
+      for (let i = 0; i < 5; i++) {
+        time.tick(10_000);
+        const s = await middleware.requestState(ctx({ hasSolar: true }));
+        expect(s?.batteryLevel).toBe(62);
+      }
+      expect(adapter.isVehicleOnlineCalls).toBe(0);
+      expect(adapter.getChargeStateCalls).toBe(0);
+
+      // forceRefresh: true ALWAYS still performs a live REST fetch
+      await middleware.requestState(ctx({ forceRefresh: true }));
+      expect(adapter.getChargeStateCalls).toBe(1);
+
+      // Re-stream telemetry, then simulate > 90s charging silence -> REST fallback triggers
+      adapter.getChargeStateCalls = 0;
+      adapter.isVehicleOnlineCalls = 0;
+      middleware.applyTelemetryUpdate({
+        receivedAtMs: Date.now(),
+        detailedChargeState: "Charging",
+        chargeAmpsActual: 15,
+      });
+      time.tick(95_000);
+      await middleware.requestState(ctx({ hasSolar: true }));
+      expect(adapter.getChargeStateCalls).toBe(1);
+    });
+
+    it("waits up to 15s for post-command telemetry confirmation before falling back to REST", async () => {
+      middleware.seedState(
+        buildVehicleChargeState({
+          isOnline: true,
+          isPluggedIn: true,
+          isCharging: true,
+          batteryLevel: 65,
+          chargeLimit: 80,
+          chargeAmps: 10,
+          chargeAmpsMax: 32,
+          chargerVoltage: 230,
+          chargerPhases: 1,
+        }),
+      );
+      middleware.applyTelemetryUpdate({
+        receivedAtMs: Date.now(),
+        detailedChargeState: "Charging",
+        chargeAmpsActual: 10,
+        chargeAmpsRequested: 10,
+      });
+      adapter.isVehicleOnlineCalls = 0;
+      adapter.getChargeStateCalls = 0;
+
+      // Issue setChargeAmps(14) -> fast-path command succeeds without REST online probe
+      const ok = await middleware.setChargeAmps(
+        14,
+        cc("controller:solar_tracking:set-amps"),
+      );
+      expect(ok).toBe(true);
+      expect(adapter.isVehicleOnlineCalls).toBe(0);
+
+      // 4s later, still within 15s grace window -> ZERO REST poll
+      time.tick(4_000);
+      await middleware.requestState(ctx({ hasSolar: true }));
+      expect(adapter.getChargeStateCalls).toBe(0);
+
+      // Telemetry confirms 14A at +6s -> pending cleared, stays at ZERO REST polls
+      time.tick(2_000);
+      middleware.applyTelemetryUpdate({
+        receivedAtMs: Date.now(),
+        chargeAmpsActual: 14,
+        chargeAmpsRequested: 14,
+        acChargingPowerKw: 3.22,
+      });
+      time.tick(20_000);
+      await middleware.requestState(ctx({ hasSolar: true }));
+      expect(adapter.getChargeStateCalls).toBe(0);
+
+      // Next command where telemetry goes silent for > 15s -> automatic REST fallback
+      await middleware.setChargeAmps(
+        12,
+        cc("controller:solar_tracking:set-amps"),
+      );
+      time.tick(16_000);
+      await middleware.requestState(ctx({ hasSolar: true }));
+      expect(adapter.getChargeStateCalls).toBe(1);
+    });
+
+    it("requires core charging fields before synthesizing cold-boot state from telemetry", () => {
+      // Location alone on cold boot must NOT fabricate a 0% battery / 0A state
+      expect(
+        middleware.applyTelemetryUpdate({
+          receivedAtMs: Date.now(),
+          latitude: 43.5131,
+          longitude: 1.6920,
+        }),
+      ).toBeNull();
+      expect(middleware.getCachedState()).toBeNull();
+
+      // Once DetailedChargeState + BatteryLevel + ChargeLimitSoc arrive, baseline materializes
+      middleware.applyTelemetryUpdate({
+        receivedAtMs: Date.now(),
+        detailedChargeState: "Stopped",
+      });
+      middleware.applyTelemetryUpdate({
+        receivedAtMs: Date.now(),
+        batteryLevel: 70,
+      });
+      const ready = middleware.applyTelemetryUpdate({
+        receivedAtMs: Date.now(),
+        chargeLimit: 80,
+      });
+      expect(ready?.isPluggedIn).toBe(true);
+      expect(ready?.isCharging).toBe(false);
+      expect(ready?.batteryLevel).toBe(70);
+      expect(ready?.chargeLimit).toBe(80);
+      expect(ready?.latitude).toBe(43.5131);
+    });
+  });
 });

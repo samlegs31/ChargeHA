@@ -7,7 +7,10 @@ import { AppDatabase } from "../db/AppDatabase.ts";
 import { TypedEventEmitter } from "./TypedEventEmitter.ts";
 import { VehicleManager } from "./VehicleManager.ts";
 import type { VehiclePluginRegistry } from "@chargeha/server/bootstrap/VehiclePluginRegistry";
-import type { VehicleRequestContext } from "@chargeha/plugins/types";
+import type {
+  VehicleMiddleware,
+  VehicleRequestContext,
+} from "@chargeha/plugins/types";
 import { Logger } from "../lib/Logger.ts";
 import { MockMiddleware } from "../test-helpers/MockMiddleware.ts";
 import { MockEventEmitter } from "../test-helpers/MockEventEmitter.ts";
@@ -1000,6 +1003,69 @@ describe("VehicleManager", () => {
       expect(r2.success).toBe(true);
       // Available budget is (7000 - 1000)W = 6000W -> 26A total across both cars
       expect(a1 + a2).toBeLessThanOrEqual(26);
+    });
+  });
+
+  describe("ingestTelemetryUpdate", () => {
+    it("emits plug, update, and telemetry-changed events and suppresses controller wakeup for external vehicles", async () => {
+      await db.setConfig("home_latitude", "43.5131");
+      await db.setConfig("home_longitude", "1.6920");
+      await manager.addVehicle(VEHICLE_ROW);
+      const mw = middlewares.get("VIN1");
+      assertExists(mw);
+
+      // Attach applyTelemetryUpdate to mock middleware
+      let liveState = {
+        ...MOCK_STATE,
+        isPluggedIn: false,
+        isCharging: false,
+        latitude: 43.5131,
+        longitude: 1.6920,
+      };
+      mw.nextState = liveState;
+      mw.seedState(liveState);
+      // Seed tracker with initial unplugged state
+      await manager.requestState("VIN1", REQUEST_CONTEXT);
+
+      (mw as VehicleMiddleware).applyTelemetryUpdate = (upd) => {
+        liveState = {
+          ...liveState,
+          isPluggedIn: upd.detailedChargeState === "Charging" ||
+            upd.detailedChargeState === "Stopped",
+          isCharging: upd.detailedChargeState === "Charging",
+          chargeAmps: upd.chargeAmpsRequested ?? liveState.chargeAmps,
+          lastUpdated: new Date(upd.receivedAtMs).toISOString(),
+        };
+        return liveState;
+      };
+
+      const plugEvents: unknown[] = [];
+      const telemetryEvents: unknown[] = [];
+      emitter.subscribe("vehicle_plug_changed", (e) => plugEvents.push(e));
+      emitter.subscribe(
+        "vehicle_telemetry_changed",
+        (e) => telemetryEvents.push(e),
+      );
+
+      // Instant plug-in + charging detected via Fleet Telemetry push
+      await manager.ingestTelemetryUpdate("vin1", {
+        receivedAtMs: Date.now() + 1000,
+        detailedChargeState: "Charging",
+        chargeAmpsRequested: 12,
+      });
+      expect(plugEvents).toHaveLength(1);
+      expect(telemetryEvents).toHaveLength(1);
+
+      // Externally controlled vehicle still updates cache, but skips controller wakeup
+      await db.setConfig(
+        "external_charging_vehicles",
+        JSON.stringify({ VIN1: true }),
+      );
+      await manager.ingestTelemetryUpdate("VIN1", {
+        receivedAtMs: Date.now() + 2000,
+        detailedChargeState: "Stopped",
+      });
+      expect(telemetryEvents).toHaveLength(1);
     });
   });
 });

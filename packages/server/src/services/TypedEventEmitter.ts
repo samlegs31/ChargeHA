@@ -33,6 +33,10 @@ export interface EventMap {
     vehicleName: string;
     mode: "auto" | "charge_now" | "vacation" | "stop";
   };
+  vehicle_telemetry_changed: {
+    vehicleId: string;
+    vehicleName: string;
+  };
   vehicle_error: {
     vehicleId: string;
     vehicleName: string;

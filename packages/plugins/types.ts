@@ -89,6 +89,34 @@ export interface CommandStatus {
   reason: string | null;
 }
 
+export type DetailedChargeState =
+  | "Disconnected"
+  | "NoPower"
+  | "Starting"
+  | "Charging"
+  | "Complete"
+  | "Stopped"
+  | "Unknown";
+
+export interface VehicleTelemetryUpdate {
+  receivedAtMs: number;
+  connected?: boolean;
+  detailedChargeState?: DetailedChargeState;
+  batteryLevel?: number;
+  chargeLimit?: number;
+  chargeAmpsActual?: number;
+  chargeAmpsRequested?: number;
+  chargeAmpsMax?: number;
+  acChargingPowerKw?: number;
+  chargerVoltage?: number;
+  chargerPhases?: number;
+  chargePortOpen?: boolean;
+  minutesToFull?: number;
+  energyAddedKwh?: number;
+  latitude?: number;
+  longitude?: number;
+}
+
 export interface VehicleTelemetryFieldConfig {
   interval_seconds: number;
   minimum_delta?: number;
@@ -173,6 +201,13 @@ export interface VehicleMiddleware {
    *  startup) so the dashboard shows values while the car is asleep.
    *  No-op if cache already has data. */
   seedState(state: AdapterVehicleChargeState): void;
+
+  /** Optional real-time push update from Fleet Telemetry (never triggers REST
+   *  calls or wakes). Returns the updated cached state when live state changed
+   *  or refreshed, or null when ignored/incomplete. */
+  applyTelemetryUpdate?(
+    update: VehicleTelemetryUpdate,
+  ): AdapterVehicleChargeState | null;
 
   /** Whether the vehicle responded as online on the last request. */
   readonly online: boolean;
