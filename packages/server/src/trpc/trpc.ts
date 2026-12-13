@@ -20,6 +20,7 @@ import type { OidcService } from "../services/OidcService.ts";
 import type { GeocodeService } from "../services/GeocodeService.ts";
 import type { HealthService } from "../services/HealthService.ts";
 import type { SolarForecastService } from "../services/SolarForecastService.ts";
+import type { GateAutomationService } from "../services/gate/GateAutomationService.ts";
 import type { RateLimiter } from "../middleware/rateLimit.ts";
 import { AuthError } from "../services/AuthService.ts";
 import { GeocodeError } from "../services/GeocodeService.ts";
@@ -46,6 +47,7 @@ export interface TrpcContext {
   geocodeService: GeocodeService;
   healthService: HealthService;
   solarForecastService: SolarForecastService;
+  gateService: GateAutomationService;
   authService: AuthService;
   oidcService: OidcService;
   rateLimiter: RateLimiter;

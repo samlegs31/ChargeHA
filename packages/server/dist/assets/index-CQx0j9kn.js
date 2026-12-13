@@ -642,7 +642,7 @@ function EVVehicleCard({
   });
 }
 
-const Ya="_panel_1e9nr_1",Za="_statusPanel_1e9nr_2",Xa="_header_1e9nr_39",Ja="_confidence_1e9nr_58",ei="_solarSummary_1e9nr_69",ti="_solarIcon_1e9nr_91",si="_scheduleRow_1e9nr_103",ni="_explanation_1e9nr_104",B={panel:Ya,statusPanel:Za,header:Xa,confidence:Ja,solarSummary:ei,solarIcon:ti,scheduleRow:si,explanation:ni};function ve(e,t,lang=getEvLang()){if(!e)return"—";try{return new Intl.DateTimeFormat(lang==="fr"?"fr-FR":"en-GB",{hour:"2-digit",minute:"2-digit",timeZone:t||void 0}).format(new Date(e))}catch{return new Date(e).toLocaleTimeString(lang==="fr"?"fr-FR":"en-GB",{hour:"2-digit",minute:"2-digit"})}}function qe({text:e}){const lang=useEvLang(),fr=lang==="fr";return s.jsxs("div",{"data-testid":"solar-forecast-inline",className:B.statusPanel,children:[s.jsx(Xt,{size:23,"aria-hidden":"true"}),s.jsxs("div",{children:[s.jsx(f,{size:"1",color:"gray",weight:"bold",children:fr?"Prévisions de charge solaire":"Solar charging forecast"}),s.jsx(f,{size:"2",children:e})]})]})}function ri(e,lang=getEvLang()){const fr=lang==="fr";return e.available?null:e.reason==="not_configured"?(fr?"Configurez les prévisions solaires dans Réglages":"Set up the solar forecast in Settings"):e.reason==="weather_unavailable"||e.reason==="energy_unavailable"?(fr?"Prévisions solaires temporairement indisponibles":"Solar forecast temporarily unavailable"):null}function ai(e,lang=getEvLang()){const fr=lang==="fr",soc=Math.round(e.socAtSolarEnd);return e.solarEndAt?(fr?`Environ ${soc} % grâce au soleil du jour`:`About ${soc}% from today's sun`):(fr?`Environ ${soc} % ce soir`:`About ${soc}% this evening`)}function ii(e,lang=getEvLang()){const fr=lang==="fr";return!e.solarEndAt||e.solarChargeRemainingKwh<=.05?(fr?"Pas assez de soleil prévu pour charger davantage aujourd'hui.":"Not enough solar expected for more charging today."):(fr?`${e.solarChargeRemainingKwh.toFixed(1)} kWh de charge solaire prévus d'ici ${ve(e.solarEndAt,e.timezone,lang)}.`:`${e.solarChargeRemainingKwh.toFixed(1)} kWh of solar charging expected by ${ve(e.solarEndAt,e.timezone,lang)}.`)}function oi(e,t,lang=getEvLang()){const fr=lang==="fr";if(e!=="auto"||t.schedule===null)return null;const n=t.schedule;return t.finalSoc>=n.targetPercent-.05?(fr?`Puis ${n.targetPercent} % prévus vers ${ve(n.expectedFinishAt??n.endAt,t.timezone,lang)}`:`Then ${n.targetPercent}% expected around ${ve(n.expectedFinishAt??n.endAt,t.timezone,lang)}`):(fr?`D'ici ${ve(n.endAt,t.timezone,lang)} : environ ${Math.round(t.finalSoc)} % prévus`:`By ${ve(n.endAt,t.timezone,lang)}: about ${Math.round(t.finalSoc)}% expected`)}function ci(e,lang=getEvLang()){const fr=lang==="fr";return e.confidence==="high"?(fr?"Confiance élevée":"High confidence"):e.confidence==="medium"?(fr?"Confiance moyenne":"Medium confidence"):(fr?"Confiance faible":"Low confidence")}function hi_outlook(e,lang=getEvLang()){const fr=lang==="fr",t=e?.connectionOutlook;if(!t?.summary)return null;const n=[];if(typeof t.sampleDays==="number"&&t.sampleDays>0)n.push(fr?`${t.sampleDays} j d'historique`:`${t.sampleDays}d history`);if(t.confidence){const confFr={high:"confiance élevée",medium:"confiance moyenne",low:"confiance faible",learning:"en apprentissage"}[t.confidence]??t.confidence;n.push(fr?confFr:`${t.confidence} confidence`)}const sum=trBackend(t.summary,lang);return n.length>0?`${sum} (${n.join(", ")})`:sum}function li({mode:e,data:t,isLoading:n,isError:r}){const lang=useEvLang(),fr=lang==="fr";if(n)return s.jsx(qe,{text:fr?"Analyse du soleil du jour…":"Checking today's solar…"});if(r||!t)return null;const a=ri(t,lang),l=hi_outlook(t,lang);if(!t.available)return a||l?s.jsx(qe,{text:[a,l].filter(Boolean).join(" · ")}):null;const i=ai(t,lang),o=ii(t,lang),c=oi(e,t,lang);return s.jsxs("div",{"data-testid":"solar-forecast-inline",className:B.panel,"aria-label":fr?"Charge solaire estimée":"Estimated solar charging",children:[s.jsxs("div",{className:B.header,children:[s.jsxs("div",{children:[s.jsx(f,{size:"1",color:"gray",weight:"bold",children:fr?"Prévisions de charge solaire":"Solar charging forecast"}),s.jsx(f,{size:"1",color:"gray",children:fr?"Estimées selon votre installation":"Estimated from your installation"})]}),s.jsx("span",{className:B.confidence,children:ci(t,lang)})]}),s.jsxs("div",{className:B.solarSummary,children:[s.jsx("span",{className:B.solarIcon,"aria-hidden":"true",children:s.jsx(Yt,{size:25})}),s.jsxs("div",{children:[s.jsx(f,{size:"3",weight:"bold",children:i}),s.jsx(f,{size:"2",color:"gray",children:o})]})]}),c&&s.jsxs("div",{className:B.scheduleRow,children:[s.jsx(Zt,{size:19,"aria-hidden":"true"}),s.jsx(f,{size:"2",weight:"medium",children:c})]}),l&&s.jsxs("div",{"data-testid":"solar-habit-outlook",className:B.scheduleRow,children:[s.jsx(Zt,{size:19,"aria-hidden":"true"}),s.jsx(f,{size:"2",color:"gray",children:l})]}),s.jsxs("div",{className:B.explanation,children:[s.jsx(Xe,{size:16,"aria-hidden":"true"}),s.jsx(f,{size:"1",color:"gray",children:fr?"Basé sur la production solaire, le niveau de batterie et vos programmations.":"Based on solar production, vehicle battery level and saved schedules."})]})]})}const Fe={0:"sun",1:"mon",2:"tue",3:"wed",4:"thu",5:"fri",6:"sat"},ui={Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6};function di(e,t){var a,i,o;const r=new Intl.DateTimeFormat("en-US",{timeZone:t,hour:"numeric",minute:"numeric",weekday:"short",hour12:!1}).formatToParts(e);return{day:ui[((a=r.find(c=>c.type==="weekday"))==null?void 0:a.value)??""]??e.getDay(),hours:Number(((i=r.find(c=>c.type==="hour"))==null?void 0:i.value)??0),minutes:Number(((o=r.find(c=>c.type==="minute"))==null?void 0:o.value)??0)}}function hi(e,t,n){const{day:r,hours:a,minutes:i}=n?di(t,n):{day:t.getDay(),hours:t.getHours(),minutes:t.getMinutes()},o=Fe[String(r)],c=a*60+i,[l,u]=e.startTime.split(":").map(Number),[d,g]=e.endTime.split(":").map(Number),y=l*60+u,b=d*60+g;if(y<=b)return e.days.includes(o)&&c>=y&&c<b;if(c>=y)return e.days.includes(o);if(c<b){const j=Fe[String((r+6)%7)];return e.days.includes(j)}return!1}const mi={sun:0,mon:1,tue:2,wed:3,thu:4,fri:5,sat:6},gi={fr:["dimanche","lundi","mardi","mercredi","jeudi","vendredi","samedi"],en:["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"]},fi={Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6};function pi(e,t){const n=new Intl.DateTimeFormat("en-US",{timeZone:t,weekday:"short",hour:"numeric",minute:"numeric",hour12:!1}).formatToParts(e),r=a=>{var i;return((i=n.find(o=>o.type===a))==null?void 0:i.value)??""};return{day:fi[r("weekday")]??e.getDay(),minutes:Number(r("hour"))%24*60+Number(r("minute"))}}function jt(e){const[t,n]=e.split(":").map(Number);return t*60+n}function yi(e,t){const n=jt(e.startTime);return e.days.map(r=>(mi[r]-t.day+7)%7).map(r=>r===0&&n<=t.minutes?7:r).reduce((r,a)=>Math.min(r,a),7)}function _i(e,t,n,lang=getEvLang()){const fr=lang==="fr";return e==="active"?(fr?"Plage de charge programmée active":"Scheduled charging window active"):e==="inactive_mode"?(fr?"Programme enregistré · inactif dans ce mode":"Schedule saved · not active in this mode"):t===0?(fr?"Prochaine charge programmée : aujourd'hui":"Next scheduled charge: today"):t===1?(fr?"Prochaine charge programmée : demain":"Next scheduled charge: tomorrow"):(fr?`Prochaine charge programmée : ${gi.fr[(n.day+t)%7]}`:`Next scheduled charge: ${gi.en[(n.day+t)%7]}`)}function xi(e,t,lang=getEvLang()){const fr=lang==="fr";if(t==="active")return fr?`Jusqu'à ${e.endTime} · Objectif ${e.chargeLimitPct} %`:`Until ${e.endTime} · Target ${e.chargeLimitPct}%`;const n=fr?`${e.startTime}–${e.endTime} · Objectif ${e.chargeLimitPct} %`:`${e.startTime}–${e.endTime} · Target ${e.chargeLimitPct}%`;return t==="inactive_mode"?`${n}${fr?" · Sélectionnez Solaire + Heures creuses pour l'activer":" · Select Solar + Off-Peak to use this schedule"}`:n}function vi(e,t){return e.filter(n=>n.scheduleType==="charge"&&n.enabled&&n.vehicleId===t&&n.days.length>0)}function ji(e,t){return e!=="auto"?"inactive_mode":t?"active":"upcoming"}function bt(e,t,n,r,a,lang=getEvLang()){const i=pi(r,a),c=vi(e,t).map(u=>({schedule:u,active:hi(u,r,a),dayOffset:yi(u,i),startMinutes:jt(u.startTime)})).reduce((u,d)=>u?u.active?u:d.active?d:d.dayOffset!==u.dayOffset?d.dayOffset<u.dayOffset?d:u:d.startMinutes<u.startMinutes?d:u:d,null);if(!c)return null;const l=ji(n,c.active);return{scheduleId:c.schedule.id,status:l,title:_i(l,c.dayOffset,i,lang),detail:xi(c.schedule,l,lang)}}const bi="_list_q4jgw_1",Si="_vehicleCards_q4jgw_2",wi="_secondaryVehicles_q4jgw_3",Mi="_secondaryVehicle_q4jgw_3",Ni="_secondaryVehicleIcon_q4jgw_78",Ci="_asleepIcon_q4jgw_79",Ei="_secondaryVehicleCopy_q4jgw_95",ki="_secondaryTopLine_q4jgw_102",Wi="_compactMode_q4jgw_119",Li="_secondaryStatus_q4jgw_138",Ti="_secondaryDetail_q4jgw_146",zi="_secondaryVehicleBattery_q4jgw_155",Ai="_compactBatteryTrack_q4jgw_171",Pi="_compactBatteryFill_q4jgw_180",Ii="_asleepCard_q4jgw_188",$i="_asleepMain_q4jgw_200",Bi="_asleepCopy_q4jgw_212",Vi="_asleepStatus_q4jgw_219",Di="_compactSchedule_q4jgw_223",qi="_wakeButton_q4jgw_235",Fi="_wakingSpinner_q4jgw_240",Ri="_loadingCard_q4jgw_250",Oi="_messageCard_q4jgw_257",Ui="_messageCopy_q4jgw_273",x={list:bi,vehicleCards:Si,secondaryVehicles:wi,secondaryVehicle:Mi,secondaryVehicleIcon:Ni,asleepIcon:Ci,secondaryVehicleCopy:Ei,secondaryTopLine:ki,compactMode:Wi,secondaryStatus:Li,secondaryDetail:Ti,secondaryVehicleBattery:zi,compactBatteryTrack:Ai,compactBatteryFill:Pi,asleepCard:Ii,asleepMain:$i,asleepCopy:Bi,asleepStatus:Vi,compactSchedule:Di,wakeButton:qi,wakingSpinner:Fi,loadingCard:Ri,messageCard:Oi,messageCopy:Ui};function Hi(e,t,n,r,a){return e?s.jsx(li,{mode:t,data:n,isLoading:r,isError:a}):null}function Gi({vehicleId:e,...t}){const n=m.useUtils(),{data:r}=m.vehicle.commandStatus.useQuery({vehicleId:e},{refetchInterval:3e4}),a=m.vehicle.setChargeLimit.useMutation(),i=t.state.isPluggedIn&&t.atHome===!0&&(t.mode==="vacation"||t.mode==="auto"),o=m.forecast.today.useQuery({vehicleId:e},{enabled:i,refetchInterval:15*6e4,refetchOnWindowFocus:!0,retry:1}),c=Hi(i,t.mode,o.data,o.isLoading,o.isError),l=async u=>{const d=await a.mutateAsync({vehicleId:e,percent:u});if(!d.success)throw new Error(d.error??(getEvLang()==="fr"?"Impossible de modifier la limite de charge":"Unable to change charge limit"));d.state&&n.vehicle.list.setData(void 0,g=>g&&{vehicles:g.vehicles.map(y=>y.id===e?{...y,state:d.state??y.state}:y)})};return s.jsx(EVVehicleCard,{...t,commandsDisabled:(r==null?void 0:r.commandsDisabled)??!1,commandsDisabledReason:(r==null?void 0:r.reason)??void 0,forecastContent:c,onSetChargeLimit:l})}function Qi(){return s.jsx("span",{className:x.wakingSpinner,"aria-hidden":"true"})}function Ki({vehicle:e,isWaking:t,onWake:n,scheduledCharge:r}){const lang=useEvLang(),fr=lang==="fr",a=e.mode;return s.jsxs(D,{className:x.asleepCard,"data-status":"disconnected",children:[s.jsxs("div",{className:x.asleepMain,children:[s.jsx("span",{className:x.asleepIcon,"aria-hidden":"true",children:s.jsx(U,{size:46})}),s.jsxs("div",{className:x.asleepCopy,children:[s.jsx(f,{size:"4",weight:"bold",children:e.name||(fr?"Véhicule":"Vehicle")}),s.jsx(f,{size:"2",weight:"bold",className:x.asleepStatus,children:fr?"État indisponible":"Status unavailable"}),s.jsx(f,{size:"1",color:"gray",children:fr?"Le véhicule est peut-être en veille ou déconnecté":"Vehicle may be asleep or disconnected"})]}),s.jsx(EVChargingMode,{vehicleId:e.id,mode:a,compact:true})]}),r&&s.jsxs("div",{className:x.compactSchedule,children:[s.jsx(Ke,{size:15,"aria-hidden":"true"}),s.jsx("span",{children:r.title})]}),s.jsx(EVExternalChargingControl,{vehicleId:e.id,lastUpdated:e.state?.lastUpdated}),s.jsxs($,{variant:"soft",size:"2",className:x.wakeButton,disabled:t,onClick:n,children:[t?s.jsx(Qi,{}):s.jsx(Se,{size:15}),t?(fr?"Réveil…":"Waking…"):(fr?"Réveiller":"Wake")]})]})}function Yi({state:e,mode:t,atHome:n,controllerReason:r,vehicleError:a,commandsDisabled:i,scheduledCharge:o,lang:lang=getEvLang()}){const fr=lang==="fr";if(!e)return{statusKind:"disconnected",statusHeadline:fr?"État indisponible":"Status unavailable",statusDetail:(o==null?void 0:o.title)??(fr?"Le véhicule est peut-être en veille ou déconnecté":"Vehicle may be asleep or disconnected"),batteryPercent:null};const c=We({state:e,mode:t,controllerReason:r,vehicleError:a,commandsDisabled:i}),l=(o==null?void 0:o.title)??vt(e,t,n,r,lang),lk=fr?"Dernier état connu : ":"Last known: ";return{statusKind:c,statusHeadline:(!e.isOnline?(fr?"Hors ligne / en veille":"Offline / asleep"):Date.now()-Date.parse(e.lastUpdated)>120000?lk+xt(c,e,t,lang):xt(c,e,t,lang)),statusDetail:l,batteryPercent:Math.round(e.batteryLevel)}}function Zi({vehicle:e,scheduledCharge:t,home:n,controllerReason:r,vehicleError:a,onSelect:i}){const lang=useEvLang(),fr=lang==="fr",o=e.state,c=e.mode,l=e.name||(o==null?void 0:o.vehicleName)||(fr?"Véhicule":"Vehicle"),u=e.lastLocation?ke(n,e.lastLocation):null,{data:d}=m.vehicle.commandStatus.useQuery({vehicleId:e.id},{enabled:o!==null,refetchInterval:3e4}),g=Yi({state:o,mode:c,atHome:u,controllerReason:r,vehicleError:a,commandsDisabled:(d==null?void 0:d.commandsDisabled)??!1,scheduledCharge:t,lang});return s.jsxs("button",{type:"button",className:x.secondaryVehicle,onClick:i,"aria-label":fr?`Afficher ${l} comme véhicule principal`:`Show ${l} as the main vehicle`,"data-status":g.statusKind,"data-testid":"secondary-vehicle-card",children:[s.jsx("span",{className:x.secondaryVehicleIcon,"aria-hidden":"true",children:o?s.jsx(ea,{state:o}):s.jsx(U,{size:46})}),s.jsxs("span",{className:x.secondaryVehicleCopy,children:[s.jsxs("span",{className:x.secondaryTopLine,children:[s.jsx("strong",{children:l}),s.jsx(EVChargingMode,{vehicleId:e.id,mode:c,compact:true})]}),s.jsx("span",{className:x.secondaryStatus,children:g.statusHeadline}),s.jsx("span",{className:x.secondaryDetail,children:g.statusDetail}),s.jsx(EVDataAge,{lastUpdated:o?.lastUpdated})]}),s.jsxs("span",{className:x.secondaryVehicleBattery,children:[s.jsx("strong",{children:g.batteryPercent===null?"—":`${g.batteryPercent}%`}),s.jsx("span",{className:x.compactBatteryTrack,"aria-hidden":"true",children:s.jsx("span",{className:x.compactBatteryFill,style:{width:`${g.batteryPercent??0}%`}})})]})]})}function Xi(){return s.jsx(D,{className:x.loadingCard,children:s.jsx(je,{width:"100%",height:"168px"})})}function Ji({error:e,onRetry:t}){const lang=useEvLang(),fr=lang==="fr";return s.jsxs(D,{className:x.messageCard,"data-tone":"error",children:[s.jsx(U,{size:38,"aria-hidden":"true"}),s.jsxs("div",{className:x.messageCopy,children:[s.jsx(f,{size:"3",weight:"bold",children:fr?"Impossible de charger les véhicules":"Unable to load vehicles"}),s.jsx(f,{size:"2",color:"gray",children:trBackend(e,lang)})]}),s.jsx($,{variant:"soft",size:"2",onClick:t,children:fr?"Réessayer":"Retry"})]})}function eo({onNavigateSettings:e}){const lang=useEvLang(),fr=lang==="fr";return s.jsxs(D,{className:x.messageCard,children:[s.jsx(U,{size:38,"aria-hidden":"true"}),s.jsxs("div",{className:x.messageCopy,children:[s.jsx(f,{size:"3",weight:"bold",children:fr?"Aucun véhicule configuré":"No vehicles configured"}),s.jsx(f,{size:"2",color:"gray",children:fr?"Ajoutez un véhicule dans Réglages pour piloter sa charge.":"Add a vehicle in Settings to manage its charging."})]}),s.jsxs($,{variant:"soft",size:"2",onClick:e,children:[s.jsx(He,{size:16}),fr?"Ajouter un véhicule":"Add Vehicle"]})]})}function to(e,t,n,lang=getEvLang()){const fr=lang==="fr";return h.useMemo(()=>{if(!e||t.length<2)return{};const r=[...t].sort((i,o)=>i.priority-o.priority),a=r.find(i=>{var o,c;return((o=i.state)==null?void 0:o.isCharging)&&((c=n[i.id])==null?void 0:c.reason)==="solar_tracking"});return Object.fromEntries(r.map(i=>{var c,l,u;return((c=i.state)==null?void 0:c.isCharging)&&((l=n[i.id])==null?void 0:l.reason)==="solar_tracking"&&i===a?[i.id,fr?"Priorité : reçoit tout le surplus solaire":"Priority: receiving all solar"]:!((u=i.state)!=null&&u.isCharging)&&a?[i.id,fr?"En attente du véhicule prioritaire":"Waiting for priority vehicle"]:null}).filter(i=>i!==null))},[e,t,n,fr])}function so({vehicle:e,schedules:t,now:n,timezone:r,home:a,vehiclesLoading:i,commandPending:o,vehicleErrors:c,vehicleSolarGrid:l,allocationStatus:u,controllerStatuses:d,wakeMutation:g,refreshMutation:y,startCharging:b,stopCharging:j,setAmps:M,changeMode:S,onNavigateSettings:W}){const lang=useEvLang();var N,P,k,w,T,v;const E=bt(t,e.id,e.mode,n,r,lang);return e.state?s.jsx(Gi,{vehicleId:e.id,name:e.name||e.state.vehicleName,state:e.state,priority:e.priority,mode:e.mode,commandPending:o[e.id]??!1,onStartCharging:()=>b(e.id),onStopCharging:()=>j(e.id),onSetAmps:L=>M(e.id,L),onChangeMode:L=>S(e.id,L),solarPowerW:((P=l[e.id])==null?void 0:P.solarW)??0,batteryPowerW:((k=l[e.id])==null?void 0:k.batteryW)??0,gridPowerW:((w=l[e.id])==null?void 0:w.gridW)??0,loading:i,atHome:e.lastLocation?ke(a,e.lastLocation):null,vehicleError:c[e.id],allocationStatus:u[e.id]??null,pollingSuspended:e.pollingSuspended,pollingSuspendReason:e.pollingSuspendReason,controllerReason:((T=d[e.id])==null?void 0:T.reason)??null,controllerDetail:((v=d[e.id])==null?void 0:v.detail)??null,scheduledCharge:E,onNavigateSettings:W,onRefresh:()=>y.mutateAsync({vehicleId:e.id})},e.id):s.jsx(Ki,{vehicle:e,isWaking:g.isPending&&((N=g.variables)==null?void 0:N.vehicleId)===e.id,scheduledCharge:E,onWake:()=>g.mutate({vehicleId:e.id,command:"wake"})},e.id)}function no({vehicles:e,schedules:t,timezone:n,home:r,vehiclesLoading:a,commandPending:i,vehicleErrors:o,vehicleSolarGrid:c,allocationStatus:l,controllerStatuses:u,wakeMutation:d,refreshMutation:g,startCharging:y,stopCharging:b,setAmps:j,changeMode:M,onNavigateSettings:S,selectedVehicleId:W,onSelectVehicle:E}){const lang=useEvLang();var T;const N=new Date,P=W??((T=e[0])==null?void 0:T.id)??null,k=e.find(v=>v.id===P)??e[0],w=e.filter(v=>v.id!==(k==null?void 0:k.id));return k?s.jsxs("div",{className:x.vehicleCards,children:[s.jsx(so,{vehicle:k,schedules:t,now:N,timezone:n,home:r,vehiclesLoading:a,commandPending:i,vehicleErrors:o,vehicleSolarGrid:c,allocationStatus:l,controllerStatuses:u,wakeMutation:d,refreshMutation:g,startCharging:y,stopCharging:b,setAmps:j,changeMode:M,onNavigateSettings:S}),w.length>0&&s.jsx("div",{className:x.secondaryVehicles,children:w.map(v=>{var L;return s.jsx(Zi,{vehicle:v,scheduledCharge:bt(t,v.id,v.mode,N,n,lang),home:r,controllerReason:((L=u[v.id])==null?void 0:L.reason)??null,vehicleError:o[v.id],onSelect:()=>E(v.id)},v.id)})})]}):null}function ro({onNavigateSettings:e}){const lang=useEvLang();var Te;const[t,n]=h.useState(null),{addToast:r}=O(),{data:a}=Br(),{data:i}=ut(),{data:o}=Vr(),{data:c}=m.schedule.list.useQuery(void 0,{refetchInterval:6e4}),l=i==null?void 0:i.homeLatitude,u=i==null?void 0:i.homeLongitude,d=l!=null&&u!=null?{lat:l,lng:u}:null,g=(o==null?void 0:o.timezone)||Intl.DateTimeFormat().resolvedOptions().timeZone,{data:y}=Ee(),b=(y==null?void 0:y.realtime)??null,{vehicles:j,loading:M,error:S,commandPending:W,vehicleErrors:E,startCharging:N,stopCharging:P,setAmps:k,changeMode:w,refreshVehicles:T}=it(),v=m.vehicle.command.useMutation({onError:F=>{const cur=getEvLang();r((F.message?trBackend(F.message,cur):"")||(cur==="fr"?"Impossible de réveiller le véhicule":"Failed to wake vehicle"),"error")}}),L=m.vehicle.refreshState.useMutation({onError:F=>{const cur=getEvLang();r((F.message?trBackend(F.message,cur):"")||(cur==="fr"?"Impossible d'actualiser l'état du véhicule":"Failed to refresh vehicle state"),"error")}}),Mt=mt(b,j),Le=Ps(),Nt=to(a==null?void 0:a.priorityChargingEnabled,j,Le,lang),me=h.useMemo(()=>[...j].sort((F,Et)=>F.priority-Et.priority),[j]),Ct=me.some(F=>F.id===t)?t:((Te=me[0])==null?void 0:Te.id)??null;return M&&j.length===0?s.jsx(Xi,{}):s.jsxs("div",{className:x.list,children:[s.jsx(no,{vehicles:me,schedules:(c==null?void 0:c.schedules)??[],timezone:g,home:d,vehiclesLoading:M,commandPending:W,vehicleErrors:E,vehicleSolarGrid:Mt,allocationStatus:Nt,controllerStatuses:Le,wakeMutation:v,refreshMutation:L,startCharging:N,stopCharging:P,setAmps:k,changeMode:w,onNavigateSettings:e,selectedVehicleId:Ct,onSelectVehicle:n}),!M&&j.length===0&&S&&s.jsx(Ji,{error:S,onRetry:T}),!M&&j.length===0&&!S&&s.jsx(eo,{onNavigateSettings:e})]})}const ao="_dashboard_9803n_1",io="_lastUpdated_9803n_24",St={dashboard:ao,lastUpdated:io};function oo({onNavigateSettings:e}){const lang=useEvLang(),fr=lang==="fr",{addToast:t}=O(),{data:n}=Ee(),r=m.useUtils(),{data:a}=m.config.systemAlert.useQuery(void 0,{refetchInterval:3e4}),i=h.useMemo(()=>{if(!a)return null;try{return JSON.parse(a)}catch{return null}},[a]),o=m.config.dismissSystemAlert.useMutation({onSuccess:()=>{r.config.systemAlert.invalidate()},onError:l=>{const cur=getEvLang();t(l instanceof Error?trBackend(l.message,cur):(cur==="fr"?"Impossible de fermer l'alerte":"Failed to dismiss alert"),"error")}}),{data:c}=m.health.pluginWarnings.useQuery();return s.jsxs("div",{className:St.dashboard,children:[i&&s.jsx(D,{style:{borderLeft:"3px solid var(--red-9)"},children:s.jsxs("div",{style:{display:"flex",alignItems:"center",gap:12},children:[s.jsx(X,{size:20,style:{color:"var(--red-9)",flexShrink:0}}),s.jsxs("div",{style:{flex:1},children:[s.jsx(f,{size:"2",weight:"bold",style:{display:"block"},children:fr?"Alerte de sécurité":"Safety Alert"}),s.jsx(f,{size:"2",color:"gray",children:trBackend(i.message,lang)})]}),s.jsx($,{variant:"soft",color:"red",size:"2",onClick:()=>o.mutate(),children:fr?"Fermer":"Dismiss"})]})}),s.jsx(ro,{onNavigateSettings:e}),s.jsx(Gr,{pluginWarnings:c??[]}),s.jsx(co,{at:(n==null?void 0:n.lastUpdated)??null})]})}function co({at:e}){const lang=useEvLang(),fr=lang==="fr",[,t]=h.useState(0);return h.useEffect(()=>{if(!e)return;const n=setInterval(()=>t(r=>r+1),1e4);return()=>clearInterval(n)},[e]),e?s.jsxs(f,{size:"1",color:"gray",className:St.lastUpdated,children:[fr?"Mis à jour ":"Updated ",Cn(e,lang)]}):null}const lo=h.lazy(()=>R(()=>import("./Stats-Brkyx1mD.js"),__vite__mapDeps([8,1,6,3,4,5,9,10])).then(e=>({default:e.Stats}))),uo=h.lazy(()=>R(()=>import("./Schedules-R8LrB50u.js"),__vite__mapDeps([11,1,12,6,2,4,5,3,13,14,15,16])).then(e=>({default:e.Schedules}))),ho=h.lazy(()=>R(()=>import("./Settings-C2gay-IT.js"),__vite__mapDeps([17,1,12,6,2,4,5,3,13,18,9,19,14,15,20])).then(e=>({default:e.Settings}))),mo=an["vehicle-visual"],go={dashboard:{fr:"Tableau de bord",en:"Dashboard"},stats:{fr:"Statistiques",en:"Stats"},schedules:{fr:"Programmes",en:"Schedules"},settings:{fr:"Réglages",en:"Settings"},simulator:{fr:"Tableau de bord",en:"Dashboard"},vehicleVisualDev:{fr:"Aperçu véhicule",en:"Vehicle visual POC"}};function EVPageView({page:e,onNavigate:t}){const lang=useEvLang(),n=()=>s.jsx(oo,{onNavigateSettings:()=>t("settings")}),a={dashboard:n,stats:()=>s.jsx(lo,{}),schedules:()=>s.jsx(uo,{onNavigateSettings:()=>t("settings")}),settings:()=>s.jsx(ho,{}),simulator:n,vehicleVisualDev:()=>s.jsx(mo,{})}[e](),lbl=go[e]?evT(go[e].fr,go[e].en,lang):e;return s.jsx(_n,{label:lbl,children:s.jsx(h.Suspense,{fallback:null,children:a})})}function fo(e,t){return s.jsx(EVPageView,{page:e,onNavigate:t})}const po="_container_16l69_1",yo="_toast_16l69_14",_o="_message_16l69_39",xo="_dismiss_16l69_45",ce={container:po,toast:yo,message:_o,dismiss:xo},vo={error:es,success:Jt,info:Xe},jo={error:"var(--color-grid-import)",success:"var(--color-charging)",info:"var(--color-vehicle)"};function bo({toast:e,onDismiss:t}){const lang=useEvLang(),fr=lang==="fr",n=vo[e.type],r=jo[e.type];return s.jsxs("div",{className:ce.toast,"data-type":e.type,children:[s.jsx(n,{size:18,style:{color:r,flexShrink:0}}),s.jsx(f,{size:"2",className:ce.message,children:trBackend(e.message,lang)}),s.jsx("button",{type:"button",className:ce.dismiss,onClick:t,"aria-label":fr?"Fermer":"Dismiss",children:s.jsx(Qe,{size:14})})]})}function So(){const{toasts:e,removeToast:t}=O();return e.length===0?null:s.jsx("div",{className:ce.container,children:e.map(n=>s.jsx(bo,{toast:n,onDismiss:()=>t(n.id)},n.id))})}const wo=import.meta,Mo=()=>R(()=>import("./vendor-data-XEb-PM-R.js").then(e=>e.i),__vite__mapDeps([6,1])).then(e=>({default:e.ReactQueryDevtools}));var Re;const No=(Re=wo.env)!=null&&Re.DEV?h.lazy(Mo):()=>null,Co=h.lazy(()=>R(()=>import("./WizardRouter-BG7hMVUZ.js"),__vite__mapDeps([21,1,22,3,4,5,12,6,2,13,23,19])).then(e=>({default:e.WizardRouter}))),Eo=h.lazy(()=>R(()=>import("./PluginSetupRouter-B8f-OVM-.js"),__vite__mapDeps([24,1,12,6,2,4,5,3,13,22,23,18])).then(e=>({default:e.PluginSetupRouter})));function ko(){const{route:e,navigate:t}=Ce(),n=m.wizard.status.useQuery(void 0,{enabled:e.type!=="wizard",retry:!1});return h.useEffect(()=>{var r;e.type!=="wizard"&&((r=n.data)!=null&&r.firstRun)&&t({type:"wizard"})},[e,n.data,t]),null}function Wo(e,t,n){if(e.type==="pluginSetup")return s.jsx(Eo,{pluginId:e.pluginId});if(e.type==="wizard")return s.jsx(Co,{onComplete:()=>t({type:"app",page:"dashboard"})});const r=e.type==="app"?e.page:"dashboard";return s.jsx(EVAppLayout,{activePage:r,onNavigate:n.onNavigate,authMode:n.authMode,onLogout:n.onLogout,children:fo(r,n.onNavigate)})}function Lo(){const[e,t]=h.useState(()=>globalThis.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");h.useEffect(()=>{const i=globalThis.matchMedia("(prefers-color-scheme: dark)"),o=c=>{t(c.matches?"dark":"light")};return t(i.matches?"dark":"light"),i.addEventListener("change",o),()=>{i.removeEventListener("change",o)}},[]);const{route:n,navigate:r}=Ce(),a=h.useCallback(i=>r({type:"app",page:i}),[r]);return s.jsx(Wt,{appearance:e,children:s.jsxs(jn,{children:[s.jsx(Ts,{children:({authMode:i,onLogout:o})=>s.jsxs(s.Fragment,{children:[s.jsx(Is,{}),s.jsx(ko,{}),s.jsx(h.Suspense,{fallback:null,children:Wo(n,r,{onNavigate:a,authMode:i,onLogout:o})})]})}),s.jsx(So,{})]})})}function To(){return s.jsx(m.Provider,{client:rs,queryClient:V,children:s.jsxs(Vt,{client:V,children:[s.jsx(Lo,{}),s.jsx(h.Suspense,{children:s.jsx(No,{})})]})})}const wt=document.getElementById("root");if(!wt)throw new Error("Missing root element");kt.createRoot(wt).render(s.jsx(h.StrictMode,{children:s.jsx(To,{})}));export{De as A,$o as B,q as C,_n as E,EVLangToggle,le as S,Jo as a,Zo as b,Xo as c,ut as d,Yo as e,Oo as f,Uo as g,Ee as h,Ce as i,qo as j,Bo as k,Vo as l,Do as m,it as n,Br as o,Ro as p,Ho as q,Go as r,Qo as s,m as t,Vr as u,Ko as v,Fo as w,ec as x,tc as y,O as z,evT,getEvLang,setEvLang,trBackend,useEvLang};
+const Ya="_panel_1e9nr_1",Za="_statusPanel_1e9nr_2",Xa="_header_1e9nr_39",Ja="_confidence_1e9nr_58",ei="_solarSummary_1e9nr_69",ti="_solarIcon_1e9nr_91",si="_scheduleRow_1e9nr_103",ni="_explanation_1e9nr_104",B={panel:Ya,statusPanel:Za,header:Xa,confidence:Ja,solarSummary:ei,solarIcon:ti,scheduleRow:si,explanation:ni};function ve(e,t,lang=getEvLang()){if(!e)return"—";try{return new Intl.DateTimeFormat(lang==="fr"?"fr-FR":"en-GB",{hour:"2-digit",minute:"2-digit",timeZone:t||void 0}).format(new Date(e))}catch{return new Date(e).toLocaleTimeString(lang==="fr"?"fr-FR":"en-GB",{hour:"2-digit",minute:"2-digit"})}}function qe({text:e}){const lang=useEvLang(),fr=lang==="fr";return s.jsxs("div",{"data-testid":"solar-forecast-inline",className:B.statusPanel,children:[s.jsx(Xt,{size:23,"aria-hidden":"true"}),s.jsxs("div",{children:[s.jsx(f,{size:"1",color:"gray",weight:"bold",children:fr?"Prévisions de charge solaire":"Solar charging forecast"}),s.jsx(f,{size:"2",children:e})]})]})}function ri(e,lang=getEvLang()){const fr=lang==="fr";return e.available?null:e.reason==="not_configured"?(fr?"Configurez les prévisions solaires dans Réglages":"Set up the solar forecast in Settings"):e.reason==="weather_unavailable"||e.reason==="energy_unavailable"?(fr?"Prévisions solaires temporairement indisponibles":"Solar forecast temporarily unavailable"):null}function ai(e,lang=getEvLang()){const fr=lang==="fr",soc=Math.round(e.socAtSolarEnd);return e.solarEndAt?(fr?`Environ ${soc} % grâce au soleil du jour`:`About ${soc}% from today's sun`):(fr?`Environ ${soc} % ce soir`:`About ${soc}% this evening`)}function ii(e,lang=getEvLang()){const fr=lang==="fr";return!e.solarEndAt||e.solarChargeRemainingKwh<=.05?(fr?"Pas assez de soleil prévu pour charger davantage aujourd'hui.":"Not enough solar expected for more charging today."):(fr?`${e.solarChargeRemainingKwh.toFixed(1)} kWh de charge solaire prévus d'ici ${ve(e.solarEndAt,e.timezone,lang)}.`:`${e.solarChargeRemainingKwh.toFixed(1)} kWh of solar charging expected by ${ve(e.solarEndAt,e.timezone,lang)}.`)}function oi(e,t,lang=getEvLang()){const fr=lang==="fr";if(e!=="auto"||t.schedule===null)return null;const n=t.schedule;return t.finalSoc>=n.targetPercent-.05?(fr?`Puis ${n.targetPercent} % prévus vers ${ve(n.expectedFinishAt??n.endAt,t.timezone,lang)}`:`Then ${n.targetPercent}% expected around ${ve(n.expectedFinishAt??n.endAt,t.timezone,lang)}`):(fr?`D'ici ${ve(n.endAt,t.timezone,lang)} : environ ${Math.round(t.finalSoc)} % prévus`:`By ${ve(n.endAt,t.timezone,lang)}: about ${Math.round(t.finalSoc)}% expected`)}function ci(e,lang=getEvLang()){const fr=lang==="fr";return e.confidence==="high"?(fr?"Confiance élevée":"High confidence"):e.confidence==="medium"?(fr?"Confiance moyenne":"Medium confidence"):(fr?"Confiance faible":"Low confidence")}function hi_outlook(e,lang=getEvLang()){const fr=lang==="fr",t=e?.connectionOutlook;if(!t?.summary)return null;const n=[];if(typeof t.sampleDays==="number"&&t.sampleDays>0)n.push(fr?`${t.sampleDays} j d'historique`:`${t.sampleDays}d history`);if(t.confidence){const confFr={high:"confiance élevée",medium:"confiance moyenne",low:"confiance faible",learning:"en apprentissage"}[t.confidence]??t.confidence;n.push(fr?confFr:`${t.confidence} confidence`)}const sum=trBackend(t.summary,lang);return n.length>0?`${sum} (${n.join(", ")})`:sum}function li({mode:e,data:t,isLoading:n,isError:r}){const lang=useEvLang(),fr=lang==="fr";if(n)return s.jsx(qe,{text:fr?"Analyse du soleil du jour…":"Checking today's solar…"});if(r||!t)return null;const a=ri(t,lang),l=hi_outlook(t,lang);if(!t.available)return a||l?s.jsx(qe,{text:[a,l].filter(Boolean).join(" · ")}):null;const i=ai(t,lang),o=ii(t,lang),c=oi(e,t,lang);return s.jsxs("div",{"data-testid":"solar-forecast-inline",className:B.panel,"aria-label":fr?"Charge solaire estimée":"Estimated solar charging",children:[s.jsxs("div",{className:B.header,children:[s.jsxs("div",{children:[s.jsx(f,{size:"1",color:"gray",weight:"bold",children:fr?"Prévisions de charge solaire":"Solar charging forecast"}),s.jsx(f,{size:"1",color:"gray",children:fr?"Estimées selon votre installation":"Estimated from your installation"})]}),s.jsx("span",{className:B.confidence,children:ci(t,lang)})]}),s.jsxs("div",{className:B.solarSummary,children:[s.jsx("span",{className:B.solarIcon,"aria-hidden":"true",children:s.jsx(Yt,{size:25})}),s.jsxs("div",{children:[s.jsx(f,{size:"3",weight:"bold",children:i}),s.jsx(f,{size:"2",color:"gray",children:o})]})]}),c&&s.jsxs("div",{className:B.scheduleRow,children:[s.jsx(Zt,{size:19,"aria-hidden":"true"}),s.jsx(f,{size:"2",weight:"medium",children:c})]}),l&&s.jsxs("div",{"data-testid":"solar-habit-outlook",className:B.scheduleRow,children:[s.jsx(Zt,{size:19,"aria-hidden":"true"}),s.jsx(f,{size:"2",color:"gray",children:l})]}),s.jsxs("div",{className:B.explanation,children:[s.jsx(Xe,{size:16,"aria-hidden":"true"}),s.jsx(f,{size:"1",color:"gray",children:fr?"Basé sur la production solaire, le niveau de batterie et vos programmations.":"Based on solar production, vehicle battery level and saved schedules."})]})]})}const Fe={0:"sun",1:"mon",2:"tue",3:"wed",4:"thu",5:"fri",6:"sat"},ui={Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6};function di(e,t){var a,i,o;const r=new Intl.DateTimeFormat("en-US",{timeZone:t,hour:"numeric",minute:"numeric",weekday:"short",hour12:!1}).formatToParts(e);return{day:ui[((a=r.find(c=>c.type==="weekday"))==null?void 0:a.value)??""]??e.getDay(),hours:Number(((i=r.find(c=>c.type==="hour"))==null?void 0:i.value)??0),minutes:Number(((o=r.find(c=>c.type==="minute"))==null?void 0:o.value)??0)}}function hi(e,t,n){const{day:r,hours:a,minutes:i}=n?di(t,n):{day:t.getDay(),hours:t.getHours(),minutes:t.getMinutes()},o=Fe[String(r)],c=a*60+i,[l,u]=e.startTime.split(":").map(Number),[d,g]=e.endTime.split(":").map(Number),y=l*60+u,b=d*60+g;if(y<=b)return e.days.includes(o)&&c>=y&&c<b;if(c>=y)return e.days.includes(o);if(c<b){const j=Fe[String((r+6)%7)];return e.days.includes(j)}return!1}const mi={sun:0,mon:1,tue:2,wed:3,thu:4,fri:5,sat:6},gi={fr:["dimanche","lundi","mardi","mercredi","jeudi","vendredi","samedi"],en:["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"]},fi={Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6};function pi(e,t){const n=new Intl.DateTimeFormat("en-US",{timeZone:t,weekday:"short",hour:"numeric",minute:"numeric",hour12:!1}).formatToParts(e),r=a=>{var i;return((i=n.find(o=>o.type===a))==null?void 0:i.value)??""};return{day:fi[r("weekday")]??e.getDay(),minutes:Number(r("hour"))%24*60+Number(r("minute"))}}function jt(e){const[t,n]=e.split(":").map(Number);return t*60+n}function yi(e,t){const n=jt(e.startTime);return e.days.map(r=>(mi[r]-t.day+7)%7).map(r=>r===0&&n<=t.minutes?7:r).reduce((r,a)=>Math.min(r,a),7)}function _i(e,t,n,lang=getEvLang()){const fr=lang==="fr";return e==="active"?(fr?"Plage de charge programmée active":"Scheduled charging window active"):e==="inactive_mode"?(fr?"Programme enregistré · inactif dans ce mode":"Schedule saved · not active in this mode"):t===0?(fr?"Prochaine charge programmée : aujourd'hui":"Next scheduled charge: today"):t===1?(fr?"Prochaine charge programmée : demain":"Next scheduled charge: tomorrow"):(fr?`Prochaine charge programmée : ${gi.fr[(n.day+t)%7]}`:`Next scheduled charge: ${gi.en[(n.day+t)%7]}`)}function xi(e,t,lang=getEvLang()){const fr=lang==="fr";if(t==="active")return fr?`Jusqu'à ${e.endTime} · Objectif ${e.chargeLimitPct} %`:`Until ${e.endTime} · Target ${e.chargeLimitPct}%`;const n=fr?`${e.startTime}–${e.endTime} · Objectif ${e.chargeLimitPct} %`:`${e.startTime}–${e.endTime} · Target ${e.chargeLimitPct}%`;return t==="inactive_mode"?`${n}${fr?" · Sélectionnez Solaire + Heures creuses pour l'activer":" · Select Solar + Off-Peak to use this schedule"}`:n}function vi(e,t){return e.filter(n=>n.scheduleType==="charge"&&n.enabled&&n.vehicleId===t&&n.days.length>0)}function ji(e,t){return e!=="auto"?"inactive_mode":t?"active":"upcoming"}function bt(e,t,n,r,a,lang=getEvLang()){const i=pi(r,a),c=vi(e,t).map(u=>({schedule:u,active:hi(u,r,a),dayOffset:yi(u,i),startMinutes:jt(u.startTime)})).reduce((u,d)=>u?u.active?u:d.active?d:d.dayOffset!==u.dayOffset?d.dayOffset<u.dayOffset?d:u:d.startMinutes<u.startMinutes?d:u:d,null);if(!c)return null;const l=ji(n,c.active);return{scheduleId:c.schedule.id,status:l,title:_i(l,c.dayOffset,i,lang),detail:xi(c.schedule,l,lang)}}const bi="_list_q4jgw_1",Si="_vehicleCards_q4jgw_2",wi="_secondaryVehicles_q4jgw_3",Mi="_secondaryVehicle_q4jgw_3",Ni="_secondaryVehicleIcon_q4jgw_78",Ci="_asleepIcon_q4jgw_79",Ei="_secondaryVehicleCopy_q4jgw_95",ki="_secondaryTopLine_q4jgw_102",Wi="_compactMode_q4jgw_119",Li="_secondaryStatus_q4jgw_138",Ti="_secondaryDetail_q4jgw_146",zi="_secondaryVehicleBattery_q4jgw_155",Ai="_compactBatteryTrack_q4jgw_171",Pi="_compactBatteryFill_q4jgw_180",Ii="_asleepCard_q4jgw_188",$i="_asleepMain_q4jgw_200",Bi="_asleepCopy_q4jgw_212",Vi="_asleepStatus_q4jgw_219",Di="_compactSchedule_q4jgw_223",qi="_wakeButton_q4jgw_235",Fi="_wakingSpinner_q4jgw_240",Ri="_loadingCard_q4jgw_250",Oi="_messageCard_q4jgw_257",Ui="_messageCopy_q4jgw_273",x={list:bi,vehicleCards:Si,secondaryVehicles:wi,secondaryVehicle:Mi,secondaryVehicleIcon:Ni,asleepIcon:Ci,secondaryVehicleCopy:Ei,secondaryTopLine:ki,compactMode:Wi,secondaryStatus:Li,secondaryDetail:Ti,secondaryVehicleBattery:zi,compactBatteryTrack:Ai,compactBatteryFill:Pi,asleepCard:Ii,asleepMain:$i,asleepCopy:Bi,asleepStatus:Vi,compactSchedule:Di,wakeButton:qi,wakingSpinner:Fi,loadingCard:Ri,messageCard:Oi,messageCopy:Ui};function Hi(e,t,n,r,a){return e?s.jsx(li,{mode:t,data:n,isLoading:r,isError:a}):null}function Gi({vehicleId:e,...t}){const n=m.useUtils(),{data:r}=m.vehicle.commandStatus.useQuery({vehicleId:e},{refetchInterval:3e4}),a=m.vehicle.setChargeLimit.useMutation(),i=t.state.isPluggedIn&&t.atHome===!0&&(t.mode==="vacation"||t.mode==="auto"),o=m.forecast.today.useQuery({vehicleId:e},{enabled:i,refetchInterval:15*6e4,refetchOnWindowFocus:!0,retry:1}),c=Hi(i,t.mode,o.data,o.isLoading,o.isError),l=async u=>{const d=await a.mutateAsync({vehicleId:e,percent:u});if(!d.success)throw new Error(d.error??(getEvLang()==="fr"?"Impossible de modifier la limite de charge":"Unable to change charge limit"));d.state&&n.vehicle.list.setData(void 0,g=>g&&{vehicles:g.vehicles.map(y=>y.id===e?{...y,state:d.state??y.state}:y)})};return s.jsx(EVVehicleCard,{...t,commandsDisabled:(r==null?void 0:r.commandsDisabled)??!1,commandsDisabledReason:(r==null?void 0:r.reason)??void 0,forecastContent:c,onSetChargeLimit:l})}function Qi(){return s.jsx("span",{className:x.wakingSpinner,"aria-hidden":"true"})}function Ki({vehicle:e,isWaking:t,onWake:n,scheduledCharge:r}){const lang=useEvLang(),fr=lang==="fr",a=e.mode;return s.jsxs(D,{className:x.asleepCard,"data-status":"disconnected",children:[s.jsxs("div",{className:x.asleepMain,children:[s.jsx("span",{className:x.asleepIcon,"aria-hidden":"true",children:s.jsx(U,{size:46})}),s.jsxs("div",{className:x.asleepCopy,children:[s.jsx(f,{size:"4",weight:"bold",children:e.name||(fr?"Véhicule":"Vehicle")}),s.jsx(f,{size:"2",weight:"bold",className:x.asleepStatus,children:fr?"État indisponible":"Status unavailable"}),s.jsx(f,{size:"1",color:"gray",children:fr?"Le véhicule est peut-être en veille ou déconnecté":"Vehicle may be asleep or disconnected"})]}),s.jsx(EVChargingMode,{vehicleId:e.id,mode:a,compact:true})]}),r&&s.jsxs("div",{className:x.compactSchedule,children:[s.jsx(Ke,{size:15,"aria-hidden":"true"}),s.jsx("span",{children:r.title})]}),s.jsx(EVExternalChargingControl,{vehicleId:e.id,lastUpdated:e.state?.lastUpdated}),s.jsxs($,{variant:"soft",size:"2",className:x.wakeButton,disabled:t,onClick:n,children:[t?s.jsx(Qi,{}):s.jsx(Se,{size:15}),t?(fr?"Réveil…":"Waking…"):(fr?"Réveiller":"Wake")]})]})}function Yi({state:e,mode:t,atHome:n,controllerReason:r,vehicleError:a,commandsDisabled:i,scheduledCharge:o,lang:lang=getEvLang()}){const fr=lang==="fr";if(!e)return{statusKind:"disconnected",statusHeadline:fr?"État indisponible":"Status unavailable",statusDetail:(o==null?void 0:o.title)??(fr?"Le véhicule est peut-être en veille ou déconnecté":"Vehicle may be asleep or disconnected"),batteryPercent:null};const c=We({state:e,mode:t,controllerReason:r,vehicleError:a,commandsDisabled:i}),l=(o==null?void 0:o.title)??vt(e,t,n,r,lang),lk=fr?"Dernier état connu : ":"Last known: ";return{statusKind:c,statusHeadline:(!e.isOnline?(fr?"Hors ligne / en veille":"Offline / asleep"):Date.now()-Date.parse(e.lastUpdated)>120000?lk+xt(c,e,t,lang):xt(c,e,t,lang)),statusDetail:l,batteryPercent:Math.round(e.batteryLevel)}}function Zi({vehicle:e,scheduledCharge:t,home:n,controllerReason:r,vehicleError:a,onSelect:i}){const lang=useEvLang(),fr=lang==="fr",o=e.state,c=e.mode,l=e.name||(o==null?void 0:o.vehicleName)||(fr?"Véhicule":"Vehicle"),u=e.lastLocation?ke(n,e.lastLocation):null,{data:d}=m.vehicle.commandStatus.useQuery({vehicleId:e.id},{enabled:o!==null,refetchInterval:3e4}),g=Yi({state:o,mode:c,atHome:u,controllerReason:r,vehicleError:a,commandsDisabled:(d==null?void 0:d.commandsDisabled)??!1,scheduledCharge:t,lang});return s.jsxs("button",{type:"button",className:x.secondaryVehicle,onClick:i,"aria-label":fr?`Afficher ${l} comme véhicule principal`:`Show ${l} as the main vehicle`,"data-status":g.statusKind,"data-testid":"secondary-vehicle-card",children:[s.jsx("span",{className:x.secondaryVehicleIcon,"aria-hidden":"true",children:o?s.jsx(ea,{state:o}):s.jsx(U,{size:46})}),s.jsxs("span",{className:x.secondaryVehicleCopy,children:[s.jsxs("span",{className:x.secondaryTopLine,children:[s.jsx("strong",{children:l}),s.jsx(EVChargingMode,{vehicleId:e.id,mode:c,compact:true})]}),s.jsx("span",{className:x.secondaryStatus,children:g.statusHeadline}),s.jsx("span",{className:x.secondaryDetail,children:g.statusDetail}),s.jsx(EVDataAge,{lastUpdated:o?.lastUpdated})]}),s.jsxs("span",{className:x.secondaryVehicleBattery,children:[s.jsx("strong",{children:g.batteryPercent===null?"—":`${g.batteryPercent}%`}),s.jsx("span",{className:x.compactBatteryTrack,"aria-hidden":"true",children:s.jsx("span",{className:x.compactBatteryFill,style:{width:`${g.batteryPercent??0}%`}})})]})]})}function Xi(){return s.jsx(D,{className:x.loadingCard,children:s.jsx(je,{width:"100%",height:"168px"})})}function Ji({error:e,onRetry:t}){const lang=useEvLang(),fr=lang==="fr";return s.jsxs(D,{className:x.messageCard,"data-tone":"error",children:[s.jsx(U,{size:38,"aria-hidden":"true"}),s.jsxs("div",{className:x.messageCopy,children:[s.jsx(f,{size:"3",weight:"bold",children:fr?"Impossible de charger les véhicules":"Unable to load vehicles"}),s.jsx(f,{size:"2",color:"gray",children:trBackend(e,lang)})]}),s.jsx($,{variant:"soft",size:"2",onClick:t,children:fr?"Réessayer":"Retry"})]})}function eo({onNavigateSettings:e}){const lang=useEvLang(),fr=lang==="fr";return s.jsxs(D,{className:x.messageCard,children:[s.jsx(U,{size:38,"aria-hidden":"true"}),s.jsxs("div",{className:x.messageCopy,children:[s.jsx(f,{size:"3",weight:"bold",children:fr?"Aucun véhicule configuré":"No vehicles configured"}),s.jsx(f,{size:"2",color:"gray",children:fr?"Ajoutez un véhicule dans Réglages pour piloter sa charge.":"Add a vehicle in Settings to manage its charging."})]}),s.jsxs($,{variant:"soft",size:"2",onClick:e,children:[s.jsx(He,{size:16}),fr?"Ajouter un véhicule":"Add Vehicle"]})]})}function to(e,t,n,lang=getEvLang()){const fr=lang==="fr";return h.useMemo(()=>{if(!e||t.length<2)return{};const r=[...t].sort((i,o)=>i.priority-o.priority),a=r.find(i=>{var o,c;return((o=i.state)==null?void 0:o.isCharging)&&((c=n[i.id])==null?void 0:c.reason)==="solar_tracking"});return Object.fromEntries(r.map(i=>{var c,l,u;return((c=i.state)==null?void 0:c.isCharging)&&((l=n[i.id])==null?void 0:l.reason)==="solar_tracking"&&i===a?[i.id,fr?"Priorité : reçoit tout le surplus solaire":"Priority: receiving all solar"]:!((u=i.state)!=null&&u.isCharging)&&a?[i.id,fr?"En attente du véhicule prioritaire":"Waiting for priority vehicle"]:null}).filter(i=>i!==null))},[e,t,n,fr])}function so({vehicle:e,schedules:t,now:n,timezone:r,home:a,vehiclesLoading:i,commandPending:o,vehicleErrors:c,vehicleSolarGrid:l,allocationStatus:u,controllerStatuses:d,wakeMutation:g,refreshMutation:y,startCharging:b,stopCharging:j,setAmps:M,changeMode:S,onNavigateSettings:W}){const lang=useEvLang();var N,P,k,w,T,v;const E=bt(t,e.id,e.mode,n,r,lang);return e.state?s.jsx(Gi,{vehicleId:e.id,name:e.name||e.state.vehicleName,state:e.state,priority:e.priority,mode:e.mode,commandPending:o[e.id]??!1,onStartCharging:()=>b(e.id),onStopCharging:()=>j(e.id),onSetAmps:L=>M(e.id,L),onChangeMode:L=>S(e.id,L),solarPowerW:((P=l[e.id])==null?void 0:P.solarW)??0,batteryPowerW:((k=l[e.id])==null?void 0:k.batteryW)??0,gridPowerW:((w=l[e.id])==null?void 0:w.gridW)??0,loading:i,atHome:e.lastLocation?ke(a,e.lastLocation):null,vehicleError:c[e.id],allocationStatus:u[e.id]??null,pollingSuspended:e.pollingSuspended,pollingSuspendReason:e.pollingSuspendReason,controllerReason:((T=d[e.id])==null?void 0:T.reason)??null,controllerDetail:((v=d[e.id])==null?void 0:v.detail)??null,scheduledCharge:E,onNavigateSettings:W,onRefresh:()=>y.mutateAsync({vehicleId:e.id})},e.id):s.jsx(Ki,{vehicle:e,isWaking:g.isPending&&((N=g.variables)==null?void 0:N.vehicleId)===e.id,scheduledCharge:E,onWake:()=>g.mutate({vehicleId:e.id,command:"wake"})},e.id)}function no({vehicles:e,schedules:t,timezone:n,home:r,vehiclesLoading:a,commandPending:i,vehicleErrors:o,vehicleSolarGrid:c,allocationStatus:l,controllerStatuses:u,wakeMutation:d,refreshMutation:g,startCharging:y,stopCharging:b,setAmps:j,changeMode:M,onNavigateSettings:S,selectedVehicleId:W,onSelectVehicle:E}){const lang=useEvLang();var T;const N=new Date,P=W??((T=e[0])==null?void 0:T.id)??null,k=e.find(v=>v.id===P)??e[0],w=e.filter(v=>v.id!==(k==null?void 0:k.id));return k?s.jsxs("div",{className:x.vehicleCards,children:[s.jsx(so,{vehicle:k,schedules:t,now:N,timezone:n,home:r,vehiclesLoading:a,commandPending:i,vehicleErrors:o,vehicleSolarGrid:c,allocationStatus:l,controllerStatuses:u,wakeMutation:d,refreshMutation:g,startCharging:y,stopCharging:b,setAmps:j,changeMode:M,onNavigateSettings:S}),w.length>0&&s.jsx("div",{className:x.secondaryVehicles,children:w.map(v=>{var L;return s.jsx(Zi,{vehicle:v,scheduledCharge:bt(t,v.id,v.mode,N,n,lang),home:r,controllerReason:((L=u[v.id])==null?void 0:L.reason)??null,vehicleError:o[v.id],onSelect:()=>E(v.id)},v.id)})})]}):null}function ro({onNavigateSettings:e}){const lang=useEvLang();var Te;const[t,n]=h.useState(null),{addToast:r}=O(),{data:a}=Br(),{data:i}=ut(),{data:o}=Vr(),{data:c}=m.schedule.list.useQuery(void 0,{refetchInterval:6e4}),l=i==null?void 0:i.homeLatitude,u=i==null?void 0:i.homeLongitude,d=l!=null&&u!=null?{lat:l,lng:u}:null,g=(o==null?void 0:o.timezone)||Intl.DateTimeFormat().resolvedOptions().timeZone,{data:y}=Ee(),b=(y==null?void 0:y.realtime)??null,{vehicles:j,loading:M,error:S,commandPending:W,vehicleErrors:E,startCharging:N,stopCharging:P,setAmps:k,changeMode:w,refreshVehicles:T}=it(),v=m.vehicle.command.useMutation({onError:F=>{const cur=getEvLang();r((F.message?trBackend(F.message,cur):"")||(cur==="fr"?"Impossible de réveiller le véhicule":"Failed to wake vehicle"),"error")}}),L=m.vehicle.refreshState.useMutation({onError:F=>{const cur=getEvLang();r((F.message?trBackend(F.message,cur):"")||(cur==="fr"?"Impossible d'actualiser l'état du véhicule":"Failed to refresh vehicle state"),"error")}}),Mt=mt(b,j),Le=Ps(),Nt=to(a==null?void 0:a.priorityChargingEnabled,j,Le,lang),me=h.useMemo(()=>[...j].sort((F,Et)=>F.priority-Et.priority),[j]),Ct=me.some(F=>F.id===t)?t:((Te=me[0])==null?void 0:Te.id)??null;return M&&j.length===0?s.jsx(Xi,{}):s.jsxs("div",{className:x.list,children:[s.jsx(no,{vehicles:me,schedules:(c==null?void 0:c.schedules)??[],timezone:g,home:d,vehiclesLoading:M,commandPending:W,vehicleErrors:E,vehicleSolarGrid:Mt,allocationStatus:Nt,controllerStatuses:Le,wakeMutation:v,refreshMutation:L,startCharging:N,stopCharging:P,setAmps:k,changeMode:w,onNavigateSettings:e,selectedVehicleId:Ct,onSelectVehicle:n}),!M&&j.length===0&&S&&s.jsx(Ji,{error:S,onRetry:T}),!M&&j.length===0&&!S&&s.jsx(eo,{onNavigateSettings:e})]})}const ao="_dashboard_9803n_1",io="_lastUpdated_9803n_24",St={dashboard:ao,lastUpdated:io};function oo({onNavigateSettings:e}){const lang=useEvLang(),fr=lang==="fr",{addToast:t}=O(),{data:n}=Ee(),r=m.useUtils(),{data:a}=m.config.systemAlert.useQuery(void 0,{refetchInterval:3e4}),i=h.useMemo(()=>{if(!a)return null;try{return JSON.parse(a)}catch{return null}},[a]),o=m.config.dismissSystemAlert.useMutation({onSuccess:()=>{r.config.systemAlert.invalidate()},onError:l=>{const cur=getEvLang();t(l instanceof Error?trBackend(l.message,cur):(cur==="fr"?"Impossible de fermer l'alerte":"Failed to dismiss alert"),"error")}}),{data:c}=m.health.pluginWarnings.useQuery();return s.jsxs("div",{className:St.dashboard,children:[i&&s.jsx(D,{style:{borderLeft:"3px solid var(--red-9)"},children:s.jsxs("div",{style:{display:"flex",alignItems:"center",gap:12},children:[s.jsx(X,{size:20,style:{color:"var(--red-9)",flexShrink:0}}),s.jsxs("div",{style:{flex:1},children:[s.jsx(f,{size:"2",weight:"bold",style:{display:"block"},children:fr?"Alerte de sécurité":"Safety Alert"}),s.jsx(f,{size:"2",color:"gray",children:trBackend(i.message,lang)})]}),s.jsx($,{variant:"soft",color:"red",size:"2",onClick:()=>o.mutate(),children:fr?"Fermer":"Dismiss"})]})}),s.jsx(ro,{onNavigateSettings:e}),s.jsx(EVGateControlCard,{}),s.jsx(Gr,{pluginWarnings:c??[]}),s.jsx(co,{at:(n==null?void 0:n.lastUpdated)??null})]})}function co({at:e}){const lang=useEvLang(),fr=lang==="fr",[,t]=h.useState(0);return h.useEffect(()=>{if(!e)return;const n=setInterval(()=>t(r=>r+1),1e4);return()=>clearInterval(n)},[e]),e?s.jsxs(f,{size:"1",color:"gray",className:St.lastUpdated,children:[fr?"Mis à jour ":"Updated ",Cn(e,lang)]}):null}const lo=h.lazy(()=>R(()=>import("./Stats-Brkyx1mD.js"),__vite__mapDeps([8,1,6,3,4,5,9,10])).then(e=>({default:e.Stats}))),uo=h.lazy(()=>R(()=>import("./Schedules-R8LrB50u.js"),__vite__mapDeps([11,1,12,6,2,4,5,3,13,14,15,16])).then(e=>({default:e.Schedules}))),ho=h.lazy(()=>R(()=>import("./Settings-C2gay-IT.js"),__vite__mapDeps([17,1,12,6,2,4,5,3,13,18,9,19,14,15,20])).then(e=>({default:e.Settings}))),mo=an["vehicle-visual"],go={dashboard:{fr:"Tableau de bord",en:"Dashboard"},stats:{fr:"Statistiques",en:"Stats"},schedules:{fr:"Programmes",en:"Schedules"},settings:{fr:"Réglages",en:"Settings"},simulator:{fr:"Tableau de bord",en:"Dashboard"},vehicleVisualDev:{fr:"Aperçu véhicule",en:"Vehicle visual POC"}};function EVPageView({page:e,onNavigate:t}){const lang=useEvLang(),n=()=>s.jsx(oo,{onNavigateSettings:()=>t("settings")}),a={dashboard:n,stats:()=>s.jsx(lo,{}),schedules:()=>s.jsx(uo,{onNavigateSettings:()=>t("settings")}),settings:()=>s.jsx(ho,{}),simulator:n,vehicleVisualDev:()=>s.jsx(mo,{})}[e](),lbl=go[e]?evT(go[e].fr,go[e].en,lang):e;return s.jsx(_n,{label:lbl,children:s.jsx(h.Suspense,{fallback:null,children:a})})}function fo(e,t){return s.jsx(EVPageView,{page:e,onNavigate:t})}const po="_container_16l69_1",yo="_toast_16l69_14",_o="_message_16l69_39",xo="_dismiss_16l69_45",ce={container:po,toast:yo,message:_o,dismiss:xo},vo={error:es,success:Jt,info:Xe},jo={error:"var(--color-grid-import)",success:"var(--color-charging)",info:"var(--color-vehicle)"};function bo({toast:e,onDismiss:t}){const lang=useEvLang(),fr=lang==="fr",n=vo[e.type],r=jo[e.type];return s.jsxs("div",{className:ce.toast,"data-type":e.type,children:[s.jsx(n,{size:18,style:{color:r,flexShrink:0}}),s.jsx(f,{size:"2",className:ce.message,children:trBackend(e.message,lang)}),s.jsx("button",{type:"button",className:ce.dismiss,onClick:t,"aria-label":fr?"Fermer":"Dismiss",children:s.jsx(Qe,{size:14})})]})}function So(){const{toasts:e,removeToast:t}=O();return e.length===0?null:s.jsx("div",{className:ce.container,children:e.map(n=>s.jsx(bo,{toast:n,onDismiss:()=>t(n.id)},n.id))})}const wo=import.meta,Mo=()=>R(()=>import("./vendor-data-XEb-PM-R.js").then(e=>e.i),__vite__mapDeps([6,1])).then(e=>({default:e.ReactQueryDevtools}));var Re;const No=(Re=wo.env)!=null&&Re.DEV?h.lazy(Mo):()=>null,Co=h.lazy(()=>R(()=>import("./WizardRouter-BG7hMVUZ.js"),__vite__mapDeps([21,1,22,3,4,5,12,6,2,13,23,19])).then(e=>({default:e.WizardRouter}))),Eo=h.lazy(()=>R(()=>import("./PluginSetupRouter-B8f-OVM-.js"),__vite__mapDeps([24,1,12,6,2,4,5,3,13,22,23,18])).then(e=>({default:e.PluginSetupRouter})));function ko(){const{route:e,navigate:t}=Ce(),n=m.wizard.status.useQuery(void 0,{enabled:e.type!=="wizard",retry:!1});return h.useEffect(()=>{var r;e.type!=="wizard"&&((r=n.data)!=null&&r.firstRun)&&t({type:"wizard"})},[e,n.data,t]),null}function Wo(e,t,n){if(e.type==="pluginSetup")return s.jsx(Eo,{pluginId:e.pluginId});if(e.type==="wizard")return s.jsx(Co,{onComplete:()=>t({type:"app",page:"dashboard"})});const r=e.type==="app"?e.page:"dashboard";return s.jsx(EVAppLayout,{activePage:r,onNavigate:n.onNavigate,authMode:n.authMode,onLogout:n.onLogout,children:fo(r,n.onNavigate)})}function Lo(){const[e,t]=h.useState(()=>globalThis.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");h.useEffect(()=>{const i=globalThis.matchMedia("(prefers-color-scheme: dark)"),o=c=>{t(c.matches?"dark":"light")};return t(i.matches?"dark":"light"),i.addEventListener("change",o),()=>{i.removeEventListener("change",o)}},[]);const{route:n,navigate:r}=Ce(),a=h.useCallback(i=>r({type:"app",page:i}),[r]);return s.jsx(Wt,{appearance:e,children:s.jsxs(jn,{children:[s.jsx(Ts,{children:({authMode:i,onLogout:o})=>s.jsxs(s.Fragment,{children:[s.jsx(Is,{}),s.jsx(ko,{}),s.jsx(h.Suspense,{fallback:null,children:Wo(n,r,{onNavigate:a,authMode:i,onLogout:o})})]})}),s.jsx(So,{})]})})}function To(){return s.jsx(m.Provider,{client:rs,queryClient:V,children:s.jsxs(Vt,{client:V,children:[s.jsx(Lo,{}),s.jsx(h.Suspense,{children:s.jsx(No,{})})]})})}const wt=document.getElementById("root");if(!wt)throw new Error("Missing root element");kt.createRoot(wt).render(s.jsx(h.StrictMode,{children:s.jsx(To,{})}));export{De as A,$o as B,q as C,_n as E,EVLangToggle,le as S,Jo as a,Zo as b,Xo as c,ut as d,Yo as e,Oo as f,Uo as g,Ee as h,Ce as i,qo as j,Bo as k,Vo as l,Do as m,it as n,Br as o,Ro as p,Ho as q,Go as r,Qo as s,m as t,Vr as u,Ko as v,Fo as w,ec as x,tc as y,O as z,evT,getEvLang,setEvLang,trBackend,useEvLang};
 
 // Integrated into the verified deployed entry bundle using its existing React
 // and tRPC bindings. No historical client source is rebuilt or substituted.
@@ -920,4 +920,371 @@ function EVPreservedAppearance(state) {
     if (!result[key] && typeof appearance[key] === 'string') result[key] = appearance[key];
   }
   return result;
+}
+
+// Minimalist Apple/Tesla-inspired Gate Automation card integrated into the
+// E.V. Solar home dashboard bundle using existing React (`h`), JSX (`s`),
+// Radix Card (`D`), Toast (`O`), language hook (`useEvLang`), and tRPC (`m`).
+function EVGateControlCard() {
+  const lang = useEvLang();
+  const fr = lang === "fr";
+  const { addToast } = O();
+  const utils = m.useUtils();
+  const query = m.gate.status.useQuery(void 0, {
+    staleTime: 4000,
+    refetchInterval: 8000,
+    retry: 1,
+  });
+
+  const [cooldownLeft, setCooldownLeft] = h.useState(0);
+  const serverCooldown = query.data?.cooldownRemainingSeconds ?? 0;
+
+  h.useEffect(() => {
+    setCooldownLeft(serverCooldown);
+    if (serverCooldown <= 0) return;
+    const startedAt = Date.now();
+    const timer = setInterval(() => {
+      const elapsed = Math.floor((Date.now() - startedAt) / 1000);
+      const next = Math.max(0, serverCooldown - elapsed);
+      setCooldownLeft(next);
+      if (next <= 0) clearInterval(timer);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [serverCooldown, query.dataUpdatedAt]);
+
+  const toggleMutation = m.gate.setEnabled.useMutation({
+    onSuccess: (nextStatus) => {
+      utils.gate.status.setData(void 0, nextStatus);
+    },
+    onError: (err) => {
+      const cur = getEvLang();
+      addToast(
+        (err?.message ? trBackend(err.message, cur) : "") ||
+          (cur === "fr"
+            ? "Impossible de modifier l'automatisation du portail"
+            : "Unable to update gate automation"),
+        "error",
+      );
+    },
+  });
+
+  const openMutation = m.gate.openManual.useMutation({
+    onSuccess: (res) => {
+      const cur = getEvLang();
+      if (typeof res?.cooldownRemainingSeconds === "number") {
+        setCooldownLeft(res.cooldownRemainingSeconds);
+      }
+      utils.gate.status.invalidate();
+      if (res?.triggered) {
+        addToast(
+          res.dryRun
+            ? (cur === "fr"
+              ? "Simulation : ouverture du portail journalisée (Dry-Run)"
+              : "Dry-run: gate opening logged without relay action")
+            : (cur === "fr"
+              ? "Ouverture du portail déclenchée"
+              : "Gate opening triggered"),
+          "success",
+        );
+      } else if (res?.ignoredReason === "cooldown") {
+        addToast(
+          cur === "fr"
+            ? `Sécurité anti-rebond active (${res.cooldownRemainingSeconds} s)`
+            : `Safety cooldown active (${res.cooldownRemainingSeconds}s)`,
+          "info",
+        );
+      }
+    },
+    onError: (err) => {
+      const cur = getEvLang();
+      addToast(
+        (err?.message ? trBackend(err.message, cur) : "") ||
+          (cur === "fr"
+            ? "Échec de la commande DoorBird"
+            : "DoorBird gate command failed"),
+        "error",
+      );
+    },
+  });
+
+  if (query.isLoading && !query.data) return null;
+  if (query.isError && !query.data) return null;
+  const data = query.data;
+  if (!data) return null;
+
+  const enabled = Boolean(data.enabled);
+  const dryRun = Boolean(data.dryRun);
+  const inCooldown = cooldownLeft > 0;
+  const manualDisabled = inCooldown || openMutation.isPending ||
+    (!dryRun && !data.doorbirdConfigured);
+
+  const reasonLabel = (reason) => {
+    if (reason === "departure") return fr ? "Départ" : "Departure";
+    if (reason === "arrival") return fr ? "Arrivée" : "Arrival";
+    return fr ? "Manuel" : "Manual";
+  };
+
+  const formatTriggerTime = (iso) => {
+    if (!iso) return "";
+    try {
+      const d = new Date(iso);
+      const now = new Date();
+      const sameDay = d.toDateString() === now.toDateString();
+      const timeStr = d.toLocaleTimeString(fr ? "fr-FR" : "en-GB", {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      if (sameDay) return timeStr;
+      const dateStr = d.toLocaleDateString(fr ? "fr-FR" : "en-GB", {
+        day: "2-digit",
+        month: "2-digit",
+      });
+      return `${dateStr} ${timeStr}`;
+    } catch {
+      return "";
+    }
+  };
+
+  const last = data.lastTrigger;
+  const lastSummary = last
+    ? `${formatTriggerTime(last.timestamp)} · ${last.vehicleName} (${
+      reasonLabel(last.reason)
+    })${last.dryRun ? " [Dry-Run]" : ""}`
+    : (fr ? "Aucun déclenchement récent" : "No recent trigger");
+
+  return s.jsx(D, {
+    "data-testid": "gate-control-card",
+    children: s.jsxs("div", {
+      style: {
+        display: "flex",
+        flexDirection: "column",
+        gap: 12,
+      },
+      children: [
+        s.jsxs("div", {
+          style: {
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            flexWrap: "wrap",
+          },
+          children: [
+            s.jsxs("div", {
+              style: {
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
+                minWidth: 0,
+              },
+              children: [
+                s.jsx("span", {
+                  "aria-hidden": "true",
+                  style: {
+                    width: 36,
+                    height: 36,
+                    borderRadius: 10,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                    background: enabled
+                      ? "var(--green-a3, rgba(48, 164, 108, 0.14))"
+                      : "var(--gray-a3)",
+                    color: enabled ? "var(--green-11)" : "var(--gray-10)",
+                    transition: "background 160ms ease, color 160ms ease",
+                  },
+                  children: s.jsxs("svg", {
+                    width: 18,
+                    height: 18,
+                    viewBox: "0 0 24 24",
+                    fill: "none",
+                    stroke: "currentColor",
+                    strokeWidth: 1.9,
+                    strokeLinecap: "round",
+                    strokeLinejoin: "round",
+                    children: [
+                      s.jsx("rect", { x: 3, y: 5, width: 8, height: 14, rx: 1.5 }),
+                      s.jsx("rect", { x: 13, y: 5, width: 8, height: 14, rx: 1.5 }),
+                      s.jsx("path", { d: "M7 9v6M17 9v6" }),
+                    ],
+                  }),
+                }),
+                s.jsxs("div", {
+                  style: { minWidth: 0 },
+                  children: [
+                    s.jsxs("div", {
+                      style: {
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        flexWrap: "wrap",
+                      },
+                      children: [
+                        s.jsx("strong", {
+                          style: {
+                            fontSize: 15,
+                            fontWeight: 600,
+                            letterSpacing: "-0.01em",
+                            color: "var(--gray-12)",
+                          },
+                          children: fr ? "Portail automatique" : "Automatic Gate",
+                        }),
+                        dryRun && s.jsx("span", {
+                          style: {
+                            fontSize: 11,
+                            fontWeight: 600,
+                            padding: "2px 7px",
+                            borderRadius: 999,
+                            background: "var(--amber-a3)",
+                            color: "var(--amber-11)",
+                            letterSpacing: "0.02em",
+                          },
+                          children: "DRY-RUN",
+                        }),
+                      ],
+                    }),
+                    s.jsx("div", {
+                      style: {
+                        fontSize: 12,
+                        color: "var(--gray-11)",
+                        marginTop: 2,
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                      },
+                      children: lastSummary,
+                    }),
+                  ],
+                }),
+              ],
+            }),
+            s.jsxs("div", {
+              style: {
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
+                marginLeft: "auto",
+              },
+              children: [
+                s.jsx("button", {
+                  type: "button",
+                  "data-testid": "gate-manual-open-button",
+                  disabled: manualDisabled,
+                  onClick: () => openMutation.mutate(),
+                  style: {
+                    cursor: manualDisabled ? "not-allowed" : "pointer",
+                    opacity: manualDisabled ? 0.62 : 1,
+                    minHeight: 36,
+                    padding: "0 13px",
+                    borderRadius: 10,
+                    border: "1px solid var(--gray-a6, var(--gray-6))",
+                    background: "var(--gray-a3)",
+                    color: "var(--gray-12)",
+                    font: "inherit",
+                    fontSize: 13,
+                    fontWeight: 500,
+                    whiteSpace: "nowrap",
+                    transition: "opacity 150ms ease, background 150ms ease",
+                  },
+                  children: openMutation.isPending
+                    ? (fr ? "Ouverture…" : "Opening…")
+                    : inCooldown
+                    ? (fr ? `Sécurité · ${cooldownLeft} s` : `Cooldown · ${cooldownLeft}s`)
+                    : (fr ? "Ouvrir le portail" : "Open gate"),
+                }),
+                s.jsx("button", {
+                  type: "button",
+                  role: "switch",
+                  "data-testid": "gate-automation-toggle",
+                  "aria-checked": enabled,
+                  "aria-label": fr
+                    ? "Activer l'ouverture automatique du portail"
+                    : "Enable automatic gate opening",
+                  disabled: toggleMutation.isPending,
+                  onClick: () => toggleMutation.mutate({ enabled: !enabled }),
+                  style: {
+                    position: "relative",
+                    width: 46,
+                    height: 28,
+                    padding: 2,
+                    borderRadius: 999,
+                    border: "none",
+                    cursor: toggleMutation.isPending ? "wait" : "pointer",
+                    background: enabled ? "var(--green-9)" : "var(--gray-a5, var(--gray-6))",
+                    transition: "background 180ms ease",
+                    flexShrink: 0,
+                  },
+                  children: s.jsx("span", {
+                    "aria-hidden": "true",
+                    style: {
+                      display: "block",
+                      width: 24,
+                      height: 24,
+                      borderRadius: "50%",
+                      background: "#ffffff",
+                      boxShadow: "0 1px 3px rgba(0, 0, 0, 0.25)",
+                      transform: enabled ? "translateX(18px)" : "translateX(0px)",
+                      transition: "transform 180ms cubic-bezier(0.2, 0.85, 0.32, 1.1)",
+                    },
+                  }),
+                }),
+              ],
+            }),
+          ],
+        }),
+        data.vehicles && data.vehicles.length > 0 && s.jsx("div", {
+          style: {
+            display: "flex",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 8,
+            paddingTop: 10,
+            borderTop: "1px solid var(--gray-a4, var(--gray-4))",
+          },
+          children: data.vehicles.map((veh) =>
+            s.jsxs("span", {
+              key: veh.vehicleId,
+              style: {
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                fontSize: 12,
+                padding: "4px 10px",
+                borderRadius: 999,
+                background: "var(--gray-a3)",
+                color: "var(--gray-12)",
+              },
+              children: [
+                s.jsx("span", {
+                  "aria-hidden": "true",
+                  style: {
+                    width: 7,
+                    height: 7,
+                    borderRadius: "50%",
+                    background: veh.atHome ? "var(--green-9)" : "var(--gray-9)",
+                  },
+                }),
+                s.jsx("strong", {
+                  style: { fontWeight: 500 },
+                  children: veh.name,
+                }),
+                s.jsx("span", {
+                  style: { color: "var(--gray-11)" },
+                  children: `· ${
+                    veh.atHome
+                      ? (fr ? "Maison" : "Home")
+                      : (fr ? "Extérieur" : "Away")
+                  }${
+                    veh.keyPaired === false
+                      ? (fr ? " (clé à appairer)" : " (pair key)")
+                      : ""
+                  }`,
+                }),
+              ],
+            }, veh.vehicleId)
+          ),
+        }),
+      ],
+    }),
+  });
 }

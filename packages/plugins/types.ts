@@ -89,6 +89,29 @@ export interface CommandStatus {
   reason: string | null;
 }
 
+export interface VehicleTelemetryFieldConfig {
+  interval_seconds: number;
+  minimum_delta?: number;
+  resend_interval_seconds?: number;
+}
+
+export interface VehicleTelemetryStreamSpec {
+  hostname: string;
+  port: number;
+  ca: string;
+  exp: number;
+  fields: Record<string, VehicleTelemetryFieldConfig>;
+}
+
+export interface VehicleTelemetrySyncStatus {
+  vehicleId: string;
+  keyPaired: boolean;
+  synced: boolean;
+  configured: boolean;
+  limitReached: boolean;
+  error?: string;
+}
+
 export interface VehiclePlugin extends BasePlugin {
   readonly settingsComponentKey: string | null;
   createMiddleware(row: VehicleRow): Promise<VehicleMiddleware>;
@@ -104,6 +127,10 @@ export interface VehiclePlugin extends BasePlugin {
     from: string,
     to: string,
   ): Promise<VehicleChargingHistoryImportResult>;
+  /** Optional cloud-only Fleet Telemetry stream configuration sync (never wakes vehicles). */
+  syncFleetTelemetry?(
+    spec: VehicleTelemetryStreamSpec,
+  ): Promise<VehicleTelemetrySyncStatus[]>;
 }
 
 // ── Vehicle Middleware ──────────────────────────────────────────────────────

@@ -1,8 +1,9 @@
 import { loadEnv } from "./lib/loadEnv.ts";
 import { bootstrap } from "./bootstrap/bootstrap.ts";
 
-// Load .env into the environment before bootstrap reads it.
+// Load .env (and persistent /app/data/gate.env in Docker) before bootstrap reads it.
 await loadEnv();
+await loadEnv("/app/data/gate.env");
 
 const { shutdown } = await bootstrap();
 

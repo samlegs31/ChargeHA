@@ -38,6 +38,8 @@ import { NotificationListener } from "../services/NotificationListener.ts";
 import { ChargeController } from "../services/ChargeController.ts";
 import { Overseer } from "../services/Overseer.ts";
 import { HealthService } from "../services/HealthService.ts";
+import { DoorBirdClient } from "../services/gate/DoorBirdClient.ts";
+import { GateAutomationService } from "../services/gate/GateAutomationService.ts";
 
 import { VehiclePluginRegistry } from "./VehiclePluginRegistry.ts";
 import { EnergyPluginRegistry } from "./EnergyPluginRegistry.ts";
@@ -305,6 +307,13 @@ function buildServices(
     energyRegistry,
     encryptionKey,
   );
+  const gateService = new GateAutomationService(
+    db,
+    vehicleManager,
+    vehicleRegistry,
+    DoorBirdClient.fromEnv(),
+    new Logger("Gate", logLevel),
+  );
 
   new ChargeController(
     vehicleManager,
@@ -340,6 +349,7 @@ function buildServices(
     poller,
     solarForecastService,
     healthService,
+    gateService,
   };
 }
 
@@ -444,6 +454,7 @@ function buildHttpApp(
     geocodeService: services.geocodeService,
     healthService: services.healthService,
     solarForecastService: services.solarForecastService,
+    gateService: services.gateService,
     scheduleService: services.scheduleService,
     wizardService: services.wizardService,
     logService: services.logService,
@@ -508,6 +519,7 @@ function setupTrpcEndpoint(
     geocodeService: GeocodeService;
     healthService: HealthService;
     solarForecastService: SolarForecastService;
+    gateService: GateAutomationService;
     scheduleService: ScheduleService;
     wizardService: WizardService;
     logService: LogService;
@@ -540,6 +552,7 @@ function setupTrpcEndpoint(
         geocodeService: ctx.geocodeService,
         healthService: ctx.healthService,
         solarForecastService: ctx.solarForecastService,
+        gateService: ctx.gateService,
         scheduleService: ctx.scheduleService,
         wizardService: ctx.wizardService,
         logService: ctx.logService,
@@ -632,6 +645,8 @@ export async function bootstrap(): Promise<
     energyRegistry,
   );
 
+  await services.gateService.start();
+
   const app = buildHttpApp({
     db,
     services,
@@ -660,6 +675,7 @@ export async function bootstrap(): Promise<
     shutdown: async () => {
       // Stop the HTTP server first so in-flight requests don't hit a closed DB.
       await server.shutdown();
+      await services.gateService.stop();
       // Tesla plugin's shutdown() reaps the tesla-http-proxy subprocess
       await vehicleRegistry.shutdownAll();
       await energyRegistry.shutdownAll();

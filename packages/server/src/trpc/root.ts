@@ -14,6 +14,7 @@ import { wizardRouter } from "./routers/wizard.ts";
 import { authRouter } from "./routers/auth.ts";
 import { forecastRouter } from "./routers/forecast.ts";
 import { historyRouter } from "./routers/history.ts";
+import { gateRouter } from "./routers/gate.ts";
 /** Plugin router records collected from registries at startup. */
 export interface PluginRouters<
   TVehicle extends Record<string, AnyRouter> = Record<string, AnyRouter>,
@@ -37,6 +38,7 @@ export function createAppRouter<
     config: configRouter,
     forecast: forecastRouter,
     history: historyRouter,
+    gate: gateRouter,
     health: healthRouter,
     tariff: tariffsRouter,
     schedule: schedulesRouter,

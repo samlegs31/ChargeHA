@@ -13,6 +13,8 @@ import type {
   PluginTunnelRoute,
   VehicleMiddleware,
   VehiclePlugin,
+  VehicleTelemetryStreamSpec,
+  VehicleTelemetrySyncStatus,
 } from "../../../types.ts";
 import { TeslaAdapter } from "./TeslaAdapter.ts";
 import { TeslaVehicleMiddleware } from "./TeslaVehicleMiddleware.ts";
@@ -162,6 +164,13 @@ export class TeslaVehiclePlugin implements VehiclePlugin {
     });
     this.teslaTokenManager.stopAutoRefresh();
     await this.teslaProxyManager.stop();
+  }
+
+  async syncFleetTelemetry(
+    spec: VehicleTelemetryStreamSpec,
+  ): Promise<VehicleTelemetrySyncStatus[]> {
+    await this.startupPromise;
+    return await this.teslaService.syncFleetTelemetry(spec);
   }
 
   // ── Key management (writes are auto-prefixed to `tesla.*` by deps) ─────

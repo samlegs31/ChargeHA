@@ -38,6 +38,10 @@ export function redactSensitiveText(input: string): string {
   return input
     .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9\-._~+/]+=*/gi, "$1 [REDACTED]")
     .replace(
+      /\bDigest\s+[^\r\n"]+(?:"[^\r\n"]*"[^\r\n"]*)*/gi,
+      "Digest [REDACTED]",
+    )
+    .replace(
       /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
       "[REDACTED_JWT]",
     )
@@ -46,16 +50,16 @@ export function redactSensitiveText(input: string): string {
       "[REDACTED_BOT_TOKEN]",
     )
     .replace(
-      /([?&](?:access_token|refresh_token|id_token|client_secret|code|token|password|secret|api_key|apikey|encryption_key|session_id)=)[^&\s"'`}]+/gi,
+      /([?&](?:access_token|refresh_token|id_token|client_secret|code|token|password|secret|api_key|apikey|encryption_key|session_id|doorbird_password)=)[^&\s"'`}]+/gi,
       "$1[REDACTED]",
     )
     .replace(/\bsession_id=[^;\s"'`]+/gi, "session_id=[REDACTED]")
     .replace(
-      /("(?:access_token|refresh_token|id_token|client_secret|password|passwordHash|encryptionKey|botToken|notification_telegram_bot_token|session_id|token|secret|apiKey|api_key|privateKey|authorization|cookie|set-cookie)"\s*:\s*)"(?:[^"\\]|\\.)*"/gi,
+      /("(?:access_token|refresh_token|id_token|client_secret|password|passwordHash|doorbirdPassword|DOORBIRD_PASSWORD|encryptionKey|botToken|notification_telegram_bot_token|session_id|token|secret|apiKey|api_key|privateKey|authorization|cookie|set-cookie)"\s*:\s*)"(?:[^"\\]|\\.)*"/gi,
       '$1"[REDACTED]"',
     )
     .replace(
-      /\b(password|passwd|client_secret|bot_token|api_key|encryption_key|access_token|refresh_token|id_token)\s*=\s*([^\s,;'"`]+)/gi,
+      /\b(password|passwd|doorbird_password|DOORBIRD_PASSWORD|client_secret|bot_token|api_key|encryption_key|access_token|refresh_token|id_token)\s*=\s*([^\s,;'"`]+)/gi,
       "$1=[REDACTED]",
     )
     .replace(

@@ -3,6 +3,10 @@ import { createProxyHealthProbe, probeTeslaProxy } from "./ProxyHealth.ts";
 import { TRPCError } from "@trpc/server";
 import { inSequence, sleep } from "@chargeha/shared/async";
 import type { PluginDependencies } from "@chargeha/server/bootstrap/PluginDependencies";
+import type {
+  VehicleTelemetryStreamSpec,
+  VehicleTelemetrySyncStatus,
+} from "../../../types.ts";
 import type { TeslaTokenManager } from "./TeslaTokenManager.ts";
 import {
   TESLA_RESET_PRESERVED_KEYS,
@@ -396,6 +400,182 @@ export class TeslaService {
       }
       return { paired: null, error: "Could not determine pairing status" };
     }
+  }
+
+  /**
+   * Synchronize Fleet Telemetry streaming config for all configured Tesla vehicles
+   * via cloud metadata + signed JWS proxy endpoint (`POST /api/1/vehicles/fleet_telemetry_config`).
+   * Never wakes any sleeping vehicle.
+   */
+  async syncFleetTelemetry(
+    spec: VehicleTelemetryStreamSpec,
+  ): Promise<VehicleTelemetrySyncStatus[]> {
+    const vehicles = await this.deps.getVehicleRows();
+    if (vehicles.length === 0) return [];
+    if (!(await this.tokenManager.isAuthenticated())) return [];
+
+    const token = await this.tokenManager.getAccessToken();
+    const fleetBase = await this.tokenManager.getFleetApiBaseUrl();
+    const proxyUrl = (await this.deps.getConfig("proxy_url")) ??
+      "https://localhost:4443";
+    const proxyAvailable = await this.probeProxy(proxyUrl);
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    const results: VehicleTelemetrySyncStatus[] = [];
+
+    for (const vehicle of vehicles) {
+      const vin = vehicle.id;
+      try {
+        const getRes = await this.io.fetch(
+          `${fleetBase}/api/1/vehicles/${vin}/fleet_telemetry_config`,
+          {
+            headers: { Authorization: `Bearer ${token}` },
+            signal: AbortSignal.timeout(15000),
+          },
+        );
+
+        if (!getRes.ok) {
+          const text = await getRes.text().catch(() => "");
+          results.push({
+            vehicleId: vin,
+            keyPaired: false,
+            synced: false,
+            configured: false,
+            limitReached: false,
+            error: `HTTP ${getRes.status}: ${text.slice(0, 160)}`,
+          });
+          continue;
+        }
+
+        const payload = await getRes.json();
+        const resp = payload?.response ?? {};
+        const keyPaired = resp.key_paired === true;
+        const limitReached = resp.limit_reached === true;
+        const existingCfg = resp.config && typeof resp.config === "object"
+          ? resp.config as Record<string, unknown>
+          : null;
+        const existingFields =
+          existingCfg?.fields && typeof existingCfg.fields === "object"
+            ? existingCfg.fields as Record<string, unknown>
+            : null;
+        const existingExp = typeof existingCfg?.exp === "number"
+          ? existingCfg.exp
+          : 0;
+
+        const hasAllFields = existingFields !== null &&
+          Object.keys(spec.fields).every((field) => field in existingFields);
+        const alreadyConfigured = existingCfg !== null &&
+          existingCfg.hostname === spec.hostname &&
+          Number(existingCfg.port) === spec.port &&
+          hasAllFields &&
+          (existingExp === 0 || existingExp > nowSec + 14 * 86400);
+
+        if (alreadyConfigured) {
+          results.push({
+            vehicleId: vin,
+            keyPaired,
+            synced: resp.synced === true,
+            configured: true,
+            limitReached,
+          });
+          continue;
+        }
+
+        if (!keyPaired) {
+          results.push({
+            vehicleId: vin,
+            keyPaired: false,
+            synced: false,
+            configured: false,
+            limitReached,
+            error: "Virtual key not paired on this vehicle",
+          });
+          continue;
+        }
+
+        if (limitReached) {
+          results.push({
+            vehicleId: vin,
+            keyPaired: true,
+            synced: false,
+            configured: false,
+            limitReached: true,
+            error: "Vehicle telemetry app limit reached",
+          });
+          continue;
+        }
+
+        if (!proxyAvailable) {
+          results.push({
+            vehicleId: vin,
+            keyPaired: true,
+            synced: false,
+            configured: false,
+            limitReached: false,
+            error: "Tesla command proxy not reachable",
+          });
+          continue;
+        }
+
+        const postRes = await this.io.fetch(
+          `${proxyUrl}/api/1/vehicles/fleet_telemetry_config`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              vins: [vin],
+              config: {
+                hostname: spec.hostname,
+                port: spec.port,
+                ca: spec.ca,
+                exp: spec.exp,
+                fields: spec.fields,
+              },
+            }),
+            signal: AbortSignal.timeout(20000),
+          },
+        );
+
+        if (!postRes.ok) {
+          const text = await postRes.text().catch(() => "");
+          results.push({
+            vehicleId: vin,
+            keyPaired: true,
+            synced: false,
+            configured: false,
+            limitReached: false,
+            error: `Config push HTTP ${postRes.status}: ${text.slice(0, 160)}`,
+          });
+          continue;
+        }
+
+        await postRes.text().catch(() => "");
+        this.logger.info(
+          `Fleet Telemetry config pushed for ${vehicle.name} (${vin}) -> ${spec.hostname}:${spec.port}`,
+        );
+        results.push({
+          vehicleId: vin,
+          keyPaired: true,
+          synced: false,
+          configured: true,
+          limitReached: false,
+        });
+      } catch (err) {
+        results.push({
+          vehicleId: vin,
+          keyPaired: false,
+          synced: false,
+          configured: false,
+          limitReached: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    return results;
   }
 
   private async fetchPartnerToken(
