@@ -8,9 +8,18 @@ import type { Logger } from "@chargeha/server/lib/Logger";
  * and spawns the proxy process. Can be started at boot or after
  * the wizard generates/imports keys.
  */
+const PROXY_HEALTHY_RUN_MS = 60_000;
+const PROXY_RESTART_BASE_DELAY_MS = 5_000;
+const PROXY_RESTART_MAX_DELAY_MS = 60_000;
+const PROXY_MAX_CONSECUTIVE_CRASHES = 5;
+
 export class TeslaProxyManager {
   private process: Deno.ChildProcess | null = null;
   private pemPath: string | null = null;
+  private stopping = false;
+  private startedAtMs = 0;
+  private consecutiveCrashes = 0;
+  private restartTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private deps: PluginDependencies,
@@ -32,6 +41,9 @@ export class TeslaProxyManager {
    * No-ops if already running or no key exists in the DB.
    */
   async start(): Promise<boolean> {
+    this.stopping = false;
+    this.clearRestartTimer();
+
     if (this.process) {
       this.logger.debug("Tesla proxy already running, skipping start");
       return true;
@@ -81,20 +93,32 @@ export class TeslaProxyManager {
         stderr: "piped",
       });
 
-      this.process = cmd.spawn();
+      const proc = cmd.spawn();
+      this.process = proc;
+      this.startedAtMs = Date.now();
       this.logger.info(
-        `Tesla HTTP proxy started on 127.0.0.1:${this.port} (PID ${this.process.pid})`,
+        `Tesla HTTP proxy started on 127.0.0.1:${this.port} (PID ${proc.pid})`,
       );
 
-      // Log proxy output in background
-      this.pipeOutput(this.process);
+      // Drain both stdout and stderr in background so pipe buffers never stall
+      this.pipeOutput(proc);
 
-      // Monitor for unexpected exit
-      this.process.status.then((status: Deno.CommandStatus) => {
+      // Monitor for unexpected exit and auto-restart with bounded backoff
+      proc.status.then((status: Deno.CommandStatus) => {
+        if (this.process === proc) {
+          this.process = null;
+        }
+        if (this.stopping) return;
+
+        const uptimeMs = Date.now() - this.startedAtMs;
+        if (uptimeMs >= PROXY_HEALTHY_RUN_MS) {
+          this.consecutiveCrashes = 0;
+        }
+        this.consecutiveCrashes++;
         this.logger.warn(
-          `Tesla HTTP proxy exited with code ${status.code}`,
+          `Tesla HTTP proxy exited unexpectedly with code ${status.code} (crash #${this.consecutiveCrashes})`,
         );
-        this.process = null;
+        void this.cleanupTempFiles().then(() => this.scheduleCrashRestart());
       });
 
       return true;
@@ -118,15 +142,19 @@ export class TeslaProxyManager {
 
   /** Stop the proxy process and clean up temp files. */
   async stop(): Promise<void> {
+    this.stopping = true;
+    this.clearRestartTimer();
+    this.consecutiveCrashes = 0;
     if (this.process) {
+      const proc = this.process;
+      this.process = null;
       try {
-        this.process.kill("SIGTERM");
-        await this.process.status;
+        proc.kill("SIGTERM");
+        await proc.status;
       } catch (error) {
         // Process already exited
         this.logger.debug(`Process already exited: ${error}`);
       }
-      this.process = null;
       this.logger.info("Tesla HTTP proxy stopped");
     }
     await this.cleanupTempFiles();
@@ -137,6 +165,37 @@ export class TeslaProxyManager {
     this.logger.info("Restarting Tesla HTTP proxy...");
     await this.stop();
     return await this.start();
+  }
+
+  private clearRestartTimer(): void {
+    if (this.restartTimer !== null) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
+  }
+
+  private scheduleCrashRestart(): void {
+    if (this.stopping || this.process) return;
+    if (this.consecutiveCrashes > PROXY_MAX_CONSECUTIVE_CRASHES) {
+      this.logger.error(
+        `Tesla HTTP proxy crashed ${this.consecutiveCrashes} times consecutively — auto-restart paused`,
+      );
+      return;
+    }
+    const delayMs = Math.min(
+      PROXY_RESTART_MAX_DELAY_MS,
+      PROXY_RESTART_BASE_DELAY_MS * Math.pow(3, this.consecutiveCrashes - 1),
+    );
+    this.logger.info(
+      `Scheduling Tesla HTTP proxy restart in ${Math.round(delayMs / 1000)}s`,
+    );
+    this.clearRestartTimer();
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null;
+      if (!this.stopping && !this.process) {
+        void this.start();
+      }
+    }, delayMs);
   }
 
   private async generateTlsCerts(
@@ -170,23 +229,28 @@ export class TeslaProxyManager {
     }
   }
 
-  private async pipeOutput(process: Deno.ChildProcess): Promise<void> {
-    const decoder = new TextDecoder();
+  private pipeOutput(process: Deno.ChildProcess): void {
+    const drainStream = async (
+      stream: ReadableStream<Uint8Array>,
+      label: "stdout" | "stderr",
+    ) => {
+      const decoder = new TextDecoder();
+      try {
+        await stream.pipeTo(
+          new WritableStream({
+            write: (chunk) => {
+              const text = decoder.decode(chunk, { stream: true }).trim();
+              if (text) this.logger.info(`[tesla-proxy] ${text}`);
+            },
+          }),
+        );
+      } catch (error) {
+        this.logger.debug(`Proxy ${label} pipe ended: ${error}`);
+      }
+    };
 
-    // Pipe stderr (tesla-http-proxy logs to stderr)
-    try {
-      await process.stderr.pipeTo(
-        new WritableStream({
-          write: (chunk) => {
-            const text = decoder.decode(chunk).trim();
-            if (text) this.logger.info(`[tesla-proxy] ${text}`);
-          },
-        }),
-      );
-    } catch (error) {
-      // Process exited
-      this.logger.debug(`Proxy stderr pipe ended: ${error}`);
-    }
+    void drainStream(process.stderr, "stderr");
+    void drainStream(process.stdout, "stdout");
   }
 
   private async cleanupTempFiles(): Promise<void> {

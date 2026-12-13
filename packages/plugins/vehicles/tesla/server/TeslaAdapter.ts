@@ -395,14 +395,78 @@ export class TeslaAdapter implements VehicleAdapter {
 
   /** Try to extract a reason string from a Tesla API error response body. */
   private async parseErrorBody(response: Response): Promise<string | null> {
+    const raw = await response.text().catch(() => "");
+    if (!raw) return null;
     try {
-      const data = await response.json();
-      return data.error?.message ?? data.error ?? null;
+      const data = JSON.parse(raw);
+      return data?.error?.message ?? data?.error ?? null;
     } catch (e) {
-      const text = await response.text().catch(() => "unreadable");
-      this.logger.debug("Could not parse error body:", e, text);
+      this.logger.debug("Could not parse error body:", e, raw.slice(0, 200));
       return null;
     }
+  }
+
+  /** Compact bulky /vehicle_data responses before writing to SQLite plugin_logs,
+   *  retaining charging, GPS/shift, and vehicle_config diagnostics (~95% smaller). */
+  private summarizeLogResponse(
+    endpoint: string,
+    ok: boolean,
+    responseBody: unknown,
+  ): unknown {
+    if (!ok || !endpoint.includes("/vehicle_data")) return responseBody;
+    if (!responseBody || typeof responseBody !== "object") return responseBody;
+    const outer = responseBody as { response?: Record<string, unknown> };
+    const inner = outer.response;
+    if (!inner || typeof inner !== "object") return responseBody;
+
+    const cs = inner.charge_state as Record<string, unknown> | undefined;
+    const ds = inner.drive_state as Record<string, unknown> | undefined;
+    const vc = inner.vehicle_config as Record<string, unknown> | undefined;
+
+    return {
+      response: {
+        ...(inner.state !== undefined ? { state: inner.state } : {}),
+        ...(cs
+          ? {
+            charge_state: {
+              charging_state: cs.charging_state,
+              battery_level: cs.battery_level,
+              usable_battery_level: cs.usable_battery_level,
+              charge_limit_soc: cs.charge_limit_soc,
+              charge_amps: cs.charge_amps,
+              charge_current_request: cs.charge_current_request,
+              charge_current_request_max: cs.charge_current_request_max,
+              charger_actual_current: cs.charger_actual_current,
+              charger_power: cs.charger_power,
+              charger_voltage: cs.charger_voltage,
+              charger_phases: cs.charger_phases,
+              charge_energy_added: cs.charge_energy_added,
+              minutes_to_full_charge: cs.minutes_to_full_charge,
+              charge_port_door_open: cs.charge_port_door_open,
+            },
+          }
+          : {}),
+        ...(ds
+          ? {
+            drive_state: {
+              latitude: ds.latitude,
+              longitude: ds.longitude,
+              shift_state: ds.shift_state,
+              speed: ds.speed,
+            },
+          }
+          : {}),
+        ...(vc
+          ? {
+            vehicle_config: {
+              car_type: vc.car_type,
+              exterior_color: vc.exterior_color,
+              wheel_type: vc.wheel_type,
+            },
+          }
+          : {}),
+      },
+    };
   }
 
   private async fleetApiGet<T>(
@@ -526,7 +590,11 @@ export class TeslaAdapter implements VehicleAdapter {
         cost,
         vin: this.vin,
         request: body,
-        response: responseBody,
+        response: this.summarizeLogResponse(
+          endpoint,
+          response.ok,
+          responseBody,
+        ),
       };
       const logOpts = { payload, origin: ctx.origin, traceId: ctx.traceId };
       if (response.ok) {

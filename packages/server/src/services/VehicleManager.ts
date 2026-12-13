@@ -67,10 +67,10 @@ interface PlugTracker {
  */
 export class VehicleManager {
   private readonly powerGuard: CommandPowerGuard;
-  private commandQueue: Promise<unknown> = Promise.resolve();
+  private commandQueues = new Map<string, Promise<unknown>>();
   private stopGeneration = new Map<string, number>();
   private queuedCommandsByVehicle = new Map<string, number>();
-  private activeCommandVehicleId: string | null = null;
+  private activeCommandVehicles = new Set<string>();
 
   getCommandQueueDepth(vehicleId?: string): number {
     if (vehicleId !== undefined) {
@@ -84,7 +84,7 @@ export class VehicleManager {
   }
 
   isCommandInFlight(vehicleId: string): boolean {
-    return this.activeCommandVehicleId === vehicleId;
+    return this.activeCommandVehicles.has(vehicleId);
   }
 
   private enqueueCommand<T>(
@@ -95,24 +95,27 @@ export class VehicleManager {
       vehicleId,
       (this.queuedCommandsByVehicle.get(vehicleId) ?? 0) + 1,
     );
-    const command = this.commandQueue.then(async () => {
-      this.activeCommandVehicleId = vehicleId;
+    const prev = this.commandQueues.get(vehicleId) ?? Promise.resolve();
+    const command = prev.then(async () => {
+      this.activeCommandVehicles.add(vehicleId);
       try {
         return await fn();
       } finally {
-        if (this.activeCommandVehicleId === vehicleId) {
-          this.activeCommandVehicleId = null;
-        }
+        this.activeCommandVehicles.delete(vehicleId);
         const remaining = (this.queuedCommandsByVehicle.get(vehicleId) ?? 1) -
           1;
         if (remaining > 0) {
           this.queuedCommandsByVehicle.set(vehicleId, remaining);
         } else {
           this.queuedCommandsByVehicle.delete(vehicleId);
+          if (this.commandQueues.get(vehicleId) === tail) {
+            this.commandQueues.delete(vehicleId);
+          }
         }
       }
     });
-    this.commandQueue = command.catch(() => undefined);
+    const tail = command.catch(() => undefined);
+    this.commandQueues.set(vehicleId, tail);
     return command;
   }
 
@@ -555,7 +558,18 @@ export class VehicleManager {
 
   /** Set the charge limit without polling or waking first. The cached plug
    *  state is checked before the plugin command path can perform a wake. */
-  async setChargeLimit(
+  setChargeLimit(
+    vehicleId: string,
+    percent: number,
+    ctx: CallContext,
+  ): Promise<CommandResult> {
+    return this.enqueueCommand(
+      vehicleId,
+      () => this.setChargeLimitGuarded(vehicleId, percent, ctx),
+    );
+  }
+
+  private async setChargeLimitGuarded(
     vehicleId: string,
     percent: number,
     ctx: CallContext,

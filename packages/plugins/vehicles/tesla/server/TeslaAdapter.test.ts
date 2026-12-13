@@ -22,7 +22,11 @@ describe("TeslaAdapter", () => {
   let requestLog: Array<
     { method: string; url: string; body?: string; authorization: string | null }
   >;
-  let responseOverrides: Map<string, { status: number; body: unknown }>;
+  let responseOverrides: Map<
+    string,
+    { status: number; body: unknown; rawText?: string }
+  >;
+  let loggedPayloads: Array<{ message: string; payload?: string | null }>;
 
   const VIN = "5YJ3E1EA1MF000001";
 
@@ -57,6 +61,7 @@ describe("TeslaAdapter", () => {
   beforeEach(() => {
     requestLog = [];
     responseOverrides = new Map();
+    loggedPayloads = [];
 
     server = Deno.serve({ port: 0, onListen: () => {} }, async (req) => {
       const url = new URL(req.url);
@@ -71,6 +76,12 @@ describe("TeslaAdapter", () => {
       // Check for response overrides
       const override = responseOverrides.get(url.pathname);
       if (override) {
+        if (override.rawText !== undefined) {
+          return new Response(override.rawText, {
+            status: override.status,
+            headers: { "Content-Type": "text/plain" },
+          });
+        }
         return new Response(JSON.stringify(override.body), {
           status: override.status,
           headers: { "Content-Type": "application/json" },
@@ -105,7 +116,16 @@ describe("TeslaAdapter", () => {
       mockTokenManager as unknown as TeslaTokenManager,
       baseUrl, // proxyUrl — same mock server for commands
       testLogger,
-      new PluginDbLogger(async () => {}, testLogger),
+      new PluginDbLogger(
+        (input) => {
+          loggedPayloads.push({
+            message: input.message,
+            payload: input.payload,
+          });
+          return Promise.resolve();
+        },
+        testLogger,
+      ),
     );
   });
 
@@ -420,6 +440,55 @@ describe("TeslaAdapter", () => {
 
       const dataReqs = requestLog.filter((r) => r.url.includes("vehicle_data"));
       expect(dataReqs.length).toBe(2);
+    });
+  });
+
+  describe("plugin log compaction & error body parsing", () => {
+    it("compacts bulky vehicle_data responses while preserving charge/drive diagnostics", async () => {
+      responseOverrides.set(`/api/1/vehicles/${VIN}/vehicle_data`, {
+        status: 200,
+        body: {
+          response: {
+            state: "online",
+            charge_state: MOCK_VEHICLE_DATA.response.charge_state,
+            drive_state: {
+              latitude: 43.5131,
+              longitude: 1.6920,
+              shift_state: "P",
+              speed: null,
+              heading: 120,
+            },
+            climate_state: { huge_blob: "x".repeat(4000) },
+          },
+        },
+      });
+
+      await adapter.getChargeState(c("test:compact-log"));
+      const entry = loggedPayloads.find((l) =>
+        l.message.includes("/vehicle_data")
+      );
+      assertExists(entry?.payload);
+      expect(entry.payload).not.toContain("huge_blob");
+      const parsed = JSON.parse(entry.payload);
+      expect(parsed.response.response.charge_state.battery_level).toBe(72);
+      expect(parsed.response.response.drive_state.latitude).toBe(43.5131);
+    });
+
+    it("handles non-JSON error responses cleanly without double-reading the body", async () => {
+      responseOverrides.set(`/api/1/vehicles/${VIN}/vehicle_data`, {
+        status: 502,
+        body: null,
+        rawText: "<html>Bad Gateway</html>",
+      });
+
+      let caught: unknown = null;
+      try {
+        await adapter.getChargeState(c("test:non-json-error"));
+      } catch (e) {
+        caught = e;
+      }
+      expect(caught).toBeInstanceOf(TeslaApiError);
+      expect((caught as TeslaApiError).statusCode).toBe(502);
     });
   });
 });

@@ -167,7 +167,7 @@ function buildAuxServices(
   );
   const logService = new LogService(db);
 
-  new DataRecorder(
+  const dataRecorder = new DataRecorder(
     db,
     vehicleManager,
     tariffService,
@@ -202,6 +202,7 @@ function buildAuxServices(
     tunnelManager,
     wizardService,
     logService,
+    dataRecorder,
     poller,
     solarForecastService,
   };
@@ -290,6 +291,7 @@ function buildServices(
     tunnelManager,
     wizardService,
     logService,
+    dataRecorder,
     poller,
     solarForecastService,
   } = auxServices;
@@ -315,7 +317,7 @@ function buildServices(
     new Logger("Gate", logLevel),
   );
 
-  new ChargeController(
+  const chargeController = new ChargeController(
     vehicleManager,
     poller,
     db,
@@ -323,7 +325,7 @@ function buildServices(
     eventEmitter,
     new Logger("ChargeController", logLevel),
   );
-  new Overseer(
+  const overseer = new Overseer(
     db,
     eventEmitter,
     new Logger("Overseer", logLevel),
@@ -346,10 +348,13 @@ function buildServices(
     tunnelManager,
     wizardService,
     logService,
+    dataRecorder,
     poller,
     solarForecastService,
     healthService,
     gateService,
+    chargeController,
+    overseer,
   };
 }
 
@@ -673,8 +678,12 @@ export async function bootstrap(): Promise<
 
   return {
     shutdown: async () => {
-      // Stop the HTTP server first so in-flight requests don't hit a closed DB.
+      // Stop the HTTP server and background loops first so nothing touches a closed DB.
       await server.shutdown();
+      services.chargeController.stop();
+      services.overseer.stop();
+      await services.dataRecorder.stop();
+      await services.poller.stop();
       await services.gateService.stop();
       // Tesla plugin's shutdown() reaps the tesla-http-proxy subprocess
       await vehicleRegistry.shutdownAll();

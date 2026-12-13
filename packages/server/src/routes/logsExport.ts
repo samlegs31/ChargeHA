@@ -43,6 +43,7 @@ const SAFE_CONFIG_KEYS: readonly CoreConfigKey[] = [
   "cooldown_period_minutes",
   "amp_debounce_threshold",
   "amp_debounce_settle_minutes",
+  "amp_debounce_settle_seconds",
   "battery_priority_enabled",
   "battery_priority_limit",
   "battery_discharge_tolerance_w",

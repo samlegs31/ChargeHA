@@ -909,4 +909,97 @@ describe("VehicleManager", () => {
       expect(manager.hasVehicle("VIN1")).toBe(true);
     });
   });
+
+  describe("per-vehicle command queue isolation", () => {
+    it("allows a stop on VIN2 to finish immediately while VIN1 is blocked in flight", async () => {
+      await manager.addVehicle(VEHICLE_ROW);
+      await manager.addVehicle({ ...VEHICLE_ROW, id: "VIN2", name: "Car 2" });
+      const mw1 = middlewares.get("VIN1");
+      const mw2 = middlewares.get("VIN2");
+      assertExists(mw1);
+      assertExists(mw2);
+
+      let releaseVin1!: () => void;
+      const vin1Gate = new Promise<void>((resolve) => {
+        releaseVin1 = resolve;
+      });
+      const origStart = mw1.startCharging.bind(mw1);
+      mw1.startCharging = async (ctx) => {
+        await vin1Gate;
+        return await origStart(ctx);
+      };
+
+      const vin1Start = manager.startChargingAt(
+        "VIN1",
+        10,
+        CMD_CTX,
+        MOCK_STATE,
+      );
+      await new Promise((r) => setTimeout(r, 10));
+      expect(manager.isCommandInFlight("VIN1")).toBe(true);
+
+      const vin2Stop = await manager.stopCharging("VIN2", CMD_CTX, {
+        ...MOCK_STATE,
+        vehicleId: "VIN2",
+        isCharging: true,
+      });
+      expect(vin2Stop.success).toBe(true);
+      expect(mw2.stopCalls).toHaveLength(1);
+      expect(manager.isCommandInFlight("VIN1")).toBe(true);
+
+      releaseVin1();
+      const vin1Res = await vin1Start;
+      expect(vin1Res.success).toBe(true);
+    });
+
+    it("serializes CommandPowerGuard reservations across concurrent vehicles", async () => {
+      await db.setConfig("home_latitude", "43.5131");
+      await db.setConfig("home_longitude", "1.6920");
+      await db.setConfig("max_grid_import_kw", "7");
+      await db.setConfig("grid_voltage", "230");
+      await db.setConfig("three_phase_charger", "false");
+
+      const sampleTs = new Date().toISOString();
+      manager.setPowerEnergyReader(() => ({
+        energy: {
+          solarProductionW: 0,
+          gridPowerW: 1000,
+          homeConsumptionW: 1000,
+          batteryPowerW: 0,
+          batterySoc: null,
+          gridVoltageV: 230,
+          lastUpdated: sampleTs,
+        },
+        maxAgeMs: 60_000,
+      }));
+
+      await manager.addVehicle(VEHICLE_ROW);
+      await manager.addVehicle({ ...VEHICLE_ROW, id: "VIN2", name: "Car 2" });
+
+      const baseHome = {
+        ...MOCK_STATE,
+        isHome: true,
+        isCharging: false,
+        chargeAmps: 0,
+        chargePowerKw: 0,
+        chargerVoltage: 230,
+        chargerPhases: 1,
+        latitude: 43.5131,
+        longitude: 1.6920,
+      };
+      const [r1, r2] = await Promise.all([
+        manager.startChargingAt("VIN1", 20, CMD_CTX, baseHome),
+        manager.startChargingAt("VIN2", 20, CMD_CTX, {
+          ...baseHome,
+          vehicleId: "VIN2",
+        }),
+      ]);
+      const a1 = middlewares.get("VIN1")?.setAmpsCalls.at(-1)?.amps ?? 0;
+      const a2 = middlewares.get("VIN2")?.setAmpsCalls.at(-1)?.amps ?? 0;
+      expect(r1.success).toBe(true);
+      expect(r2.success).toBe(true);
+      // Available budget is (7000 - 1000)W = 6000W -> 26A total across both cars
+      expect(a1 + a2).toBeLessThanOrEqual(26);
+    });
+  });
 });

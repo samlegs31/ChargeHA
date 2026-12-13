@@ -369,5 +369,33 @@ describe("ConfigService", () => {
       const stored = await db.getConfig("timezone");
       expect(stored).toBe("UTC");
     });
+
+    it("caches config reads in memory and stays consistent across writes", async () => {
+      await db.setConfig("timezone", "Europe/Paris");
+      let selectCalls = 0;
+      const origPrepare = db.getDriver().prepare.bind(db.getDriver());
+      db.getDriver().prepare = (sql: string) => {
+        const lower = sql.toLowerCase();
+        if (lower.includes("from") && lower.includes("config")) {
+          selectCalls++;
+        }
+        return origPrepare(sql);
+      };
+      try {
+        expect(await db.getConfig("timezone")).toBe("Europe/Paris");
+        expect(await db.getConfig("timezone")).toBe("Europe/Paris");
+        expect(selectCalls).toBe(0);
+
+        await db.setConfig("timezone", "UTC");
+        expect(await db.getConfig("timezone")).toBe("UTC");
+        expect(selectCalls).toBe(0);
+
+        db.config.clearCache();
+        expect(await db.getConfig("timezone")).toBe("UTC");
+        expect(selectCalls).toBeGreaterThan(0);
+      } finally {
+        db.getDriver().prepare = origPrepare;
+      }
+    });
   });
 });

@@ -122,6 +122,7 @@ export interface GateAutomationOptions {
 const PERSISTED_STATE_KEY = "runtime.gate_state_v1";
 const ABORTED_DEPARTURE_PARK_MS = 120_000;
 const TELEMETRY_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const VEHICLE_CACHE_TTL_MS = 30_000;
 
 function parsePositiveNumber(
   raw: string | undefined,
@@ -178,6 +179,8 @@ export class GateAutomationService {
   private initialSyncTimer: ReturnType<typeof setTimeout> | null = null;
   private persistChain: Promise<void> = Promise.resolve();
   private initialized = false;
+  private teslaVehicleCache: Map<string, string> | null = null;
+  private teslaVehicleCacheAtMs = 0;
 
   constructor(
     private readonly db: AppDatabase,
@@ -588,13 +591,37 @@ export class GateAutomationService {
     return runtime;
   }
 
+  private async loadTeslaVehicleMap(
+    forceRefresh = false,
+  ): Promise<Map<string, string>> {
+    const nowMs = this.now();
+    if (
+      !forceRefresh &&
+      this.teslaVehicleCache !== null &&
+      nowMs - this.teslaVehicleCacheAtMs < VEHICLE_CACHE_TTL_MS
+    ) {
+      return this.teslaVehicleCache;
+    }
+    const rows = await this.db.getVehicles();
+    const map = new Map<string, string>();
+    for (const r of rows) {
+      if (r.adapterType === "tesla") {
+        map.set(r.id.toUpperCase(), r.name);
+      }
+    }
+    this.teslaVehicleCache = map;
+    this.teslaVehicleCacheAtMs = nowMs;
+    return map;
+  }
+
   private async resolveVehicleName(vin: string): Promise<string> {
     try {
-      const rows = await this.db.getVehicles();
-      const match = rows.find((r) =>
-        r.id.toUpperCase() === vin.toUpperCase() && r.adapterType === "tesla"
-      );
-      return match?.name ?? vin;
+      const upper = vin.toUpperCase();
+      let map = await this.loadTeslaVehicleMap();
+      if (!map.has(upper)) {
+        map = await this.loadTeslaVehicleMap(true);
+      }
+      return map.get(upper) ?? vin;
     } catch {
       return vin;
     }
@@ -602,11 +629,12 @@ export class GateAutomationService {
 
   private async isConfiguredTeslaVin(vin: string): Promise<boolean> {
     try {
-      const rows = await this.db.getVehicles();
-      return rows.some(
-        (r) =>
-          r.id.toUpperCase() === vin.toUpperCase() && r.adapterType === "tesla",
-      );
+      const upper = vin.toUpperCase();
+      let map = await this.loadTeslaVehicleMap();
+      if (!map.has(upper)) {
+        map = await this.loadTeslaVehicleMap(true);
+      }
+      return map.has(upper);
     } catch {
       return false;
     }

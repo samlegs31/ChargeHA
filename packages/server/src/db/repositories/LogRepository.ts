@@ -50,22 +50,19 @@ export class LogRepository {
   async insertControllerLogEntries(
     entries: ControllerLogInput[],
   ): Promise<void> {
-    await entries.reduce(
-      (chain, e) =>
-        chain.then(() =>
-          this.db.insert(controllerLogs).values({
-            vehicleId: e.vehicleId,
-            vehicleName: e.vehicleName,
-            mode: e.mode,
-            inputsJson: e.inputsJson,
-            checksJson: e.checksJson,
-            action: e.action,
-            actionDetail: e.actionDetail,
-            targetAmps: e.targetAmps,
-            traceId: e.traceId,
-          })
-        ),
-      Promise.resolve() as Promise<unknown>,
+    if (entries.length === 0) return;
+    await this.db.insert(controllerLogs).values(
+      entries.map((e) => ({
+        vehicleId: e.vehicleId,
+        vehicleName: e.vehicleName,
+        mode: e.mode,
+        inputsJson: e.inputsJson,
+        checksJson: e.checksJson,
+        action: e.action,
+        actionDetail: e.actionDetail,
+        targetAmps: e.targetAmps,
+        traceId: e.traceId,
+      })),
     );
   }
 
@@ -284,7 +281,7 @@ export class LogRepository {
       .select()
       .from(vehiclePollLogs)
       .where(where)
-      .orderBy(desc(vehiclePollLogs.timestamp))
+      .orderBy(desc(vehiclePollLogs.timestamp), desc(vehiclePollLogs.id))
       .limit(opts.limit)
       .offset(opts.offset);
 
@@ -396,7 +393,7 @@ export class LogRepository {
       .select()
       .from(pluginLogs)
       .where(where)
-      .orderBy(desc(pluginLogs.timestamp))
+      .orderBy(desc(pluginLogs.timestamp), desc(pluginLogs.id))
       .limit(opts.limit)
       .offset(opts.offset)) as PluginLogRow[];
 

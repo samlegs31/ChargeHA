@@ -18,6 +18,7 @@ export interface GuardEnergy {
 export class CommandPowerGuard {
   private energyReader: (() => GuardEnergy) | null = null;
   private sampleId: string | null = null;
+  private lock: Promise<unknown> = Promise.resolve();
   private reservations = new Map<
     string,
     { baselineW: number; extraW: number }
@@ -29,7 +30,19 @@ export class CommandPowerGuard {
     this.energyReader = reader;
   }
 
-  async limit(
+  limit(
+    state: VehicleChargeState,
+    requested: number,
+    options?: { allowUnavailableEnergy?: boolean },
+  ): Promise<number> {
+    const run = this.lock.then(() =>
+      this.limitSerialized(state, requested, options)
+    );
+    this.lock = run.catch(() => undefined);
+    return run;
+  }
+
+  private async limitSerialized(
     state: VehicleChargeState,
     requested: number,
     options?: { allowUnavailableEnergy?: boolean },

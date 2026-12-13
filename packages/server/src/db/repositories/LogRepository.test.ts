@@ -88,3 +88,68 @@ Deno.test("latest controller log is deterministic when timestamps are equal", as
     db.close();
   }
 });
+
+Deno.test("plugin and vehicle poll logs break timestamp ties deterministically by id desc", async () => {
+  const db = new AppDatabase(":memory:");
+  try {
+    await db.init();
+    await db.logs.insertPluginLog({
+      pluginId: "tesla",
+      level: "info",
+      message: "first",
+    });
+    await db.logs.insertPluginLog({
+      pluginId: "tesla",
+      level: "info",
+      message: "second",
+    });
+    db.getDriver().exec(
+      "UPDATE plugin_logs SET timestamp = '2026-10-10 12:00:00'",
+    );
+    const pluginRes = await db.logs.getPluginLogs({ limit: 2, offset: 0 });
+    expect(pluginRes.rows.map((r) => r.message)).toEqual(["second", "first"]);
+
+    await db.logs.insertVehiclePollLog({
+      vehicleId: "car",
+      vehicleName: "Car",
+      isOnline: true,
+      isPluggedIn: true,
+      isCharging: false,
+      batteryLevel: 50,
+      chargeLimit: 80,
+      chargeAmps: 10,
+      chargeAmpsMax: 32,
+      chargePowerKw: 0,
+      chargerVoltage: 230,
+      energyAddedKwh: 0,
+      minutesToFull: 0,
+      isHome: true,
+    });
+    await db.logs.insertVehiclePollLog({
+      vehicleId: "car",
+      vehicleName: "Car",
+      isOnline: true,
+      isPluggedIn: true,
+      isCharging: true,
+      batteryLevel: 51,
+      chargeLimit: 80,
+      chargeAmps: 10,
+      chargeAmpsMax: 32,
+      chargePowerKw: 2.3,
+      chargerVoltage: 230,
+      energyAddedKwh: 0.1,
+      minutesToFull: 60,
+      isHome: true,
+    });
+    db.getDriver().exec(
+      "UPDATE vehicle_poll_logs SET timestamp = '2026-10-10 12:00:00'",
+    );
+    const pollRes = await db.logs.getVehiclePollLogsPaginated({
+      limit: 2,
+      offset: 0,
+    });
+    expect(pollRes.rows.map((r) => r.batteryLevel)).toEqual([51, 50]);
+  } finally {
+    db.close();
+  }
+});

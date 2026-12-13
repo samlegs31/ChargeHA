@@ -33,6 +33,7 @@ describe("GET /api/logs/export", () => {
         mode: "auto",
       });
       await db.setConfig("charging_enabled", "true");
+      await db.setConfig("amp_debounce_settle_seconds", "15");
       await db.setConfig(
         "vehicle_solar_current_limits",
         JSON.stringify({ LRW3E7EK9PC819094: 22 }),
@@ -128,6 +129,7 @@ describe("GET /api/logs/export", () => {
       expect(body).toContain("Window: last 24h");
       expect(body).toContain("home_location_configured=true");
       expect(body).toContain("charging_enabled=true");
+      expect(body).toContain("amp_debounce_settle_seconds=15");
       expect(body).toContain("F.R.I.D.A.Y. (...819094)");
       expect(body).toContain("Set amps 22A on ...819094");
       expect(body).toContain("solar=5200W grid=-1100W home=900W batSoc=88%");

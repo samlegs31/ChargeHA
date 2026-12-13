@@ -22,6 +22,8 @@ export class DataRecorder {
    *  Recording is intentionally fixed at 60 seconds because Stats integrate
    *  every stored sample as one minute. */
   private timer: Promise<ReturnType<typeof setTimeout>> | null = null;
+  private inFlight: Promise<void> | null = null;
+  private stopping = false;
   private latestRealtime: EnergyData | null = null;
   private tickCount = 0;
 
@@ -49,22 +51,40 @@ export class DataRecorder {
   }
 
   async stop(): Promise<void> {
-    if (!this.timer) return;
-    const id = await this.timer;
-    clearTimeout(id);
-    this.timer = null;
+    this.stopping = true;
+    try {
+      if (this.timer) {
+        const id = await this.timer;
+        clearTimeout(id);
+        this.timer = null;
+      }
+      if (this.inFlight) {
+        await this.inFlight.catch(() => undefined);
+      }
+    } finally {
+      this.stopping = false;
+    }
   }
 
   private scheduleNext(): void {
+    if (this.stopping) return;
     // Fixed one-minute cadence: StatsRepository integrates each sample using
     // 60 / 3600, so allowing another interval would make kWh/cost incorrect.
     this.timer = Promise.resolve(
-      setTimeout(() => this.tick(), DEFAULT_INTERVAL_SECONDS * 1000),
+      setTimeout(() => {
+        if (this.stopping) return;
+        const run = this.tick();
+        this.inFlight = run;
+        void run.finally(() => {
+          if (this.inFlight === run) this.inFlight = null;
+        });
+      }, DEFAULT_INTERVAL_SECONDS * 1000),
     );
   }
 
   private async tick(): Promise<void> {
     await this.record();
+    if (this.stopping) return;
 
     // Periodic pruning of old data
     this.tickCount++;
