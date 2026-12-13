@@ -24,7 +24,7 @@ export class DoorBirdError extends Error {
 }
 
 export interface DoorBirdClientConfig {
-  /** LAN IPv4 address (optionally `ip:port` for local test servers), e.g. `192.168.1.215`. */
+  /** LAN IPv4 address (optionally `ip:port` for local test servers), e.g. `192.168.1.50`. */
   host: string;
   user: string;
   password: string;

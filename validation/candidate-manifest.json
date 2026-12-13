@@ -392,7 +392,7 @@
     "packages/server/src/services/WizardService.test.ts": "5c58c96af2c06d714d88128e27b9bd8345b3fd4d959da074fc3bdce56e636255",
     "packages/server/src/services/WizardService.ts": "c0aea42593feea0119948135ba4867de7155078cede171ee24504ec1fd3b446b",
     "packages/server/src/services/gate/DoorBirdClient.test.ts": "1ab3c8cf791a0360a0dc3055dd36859a35cc8855863ab81f6041d2994b86610c",
-    "packages/server/src/services/gate/DoorBirdClient.ts": "689a5e428abe9e59aebff189455672f43b00b3ac2ac7264e55c1693abcc87b60",
+    "packages/server/src/services/gate/DoorBirdClient.ts": "19bf9c71204e7441ef5259e72df6ce3a1a5bae134fd744ee13839ff800e27b1c",
     "packages/server/src/services/gate/GateAutomationService.test.ts": "4597d1538c0972c02dda96727206f8c9035e3070e5e708c6d0e6981848360b08",
     "packages/server/src/services/gate/GateAutomationService.ts": "bec0050739bb90291d97bc5e28fd61004ca53175a2cb826e6aed0e1cf3875ce6",
     "packages/server/src/services/gate/TelemetryMqttReceiver.test.ts": "a31d33ac876e9f94c9658c02ec7ca775fe82617050fb25adac87b2043fa8f53c",
