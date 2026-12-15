@@ -21,7 +21,9 @@ import { parseDecisionInputs } from "../db/Serialization.ts";
 import { isHome, parseHomeCoords } from "@chargeha/shared/geo";
 
 const RECENT_LOG_MS = 2 * 60 * 1000; // 2 minutes
+const COLD_SEED_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours
 const MAX_COMMAND_BACKOFF_SEC = 900; // 15 minutes
+const NO_POWER_INITIAL_BACKOFF_SEC = 8; // Short retry during EVSE plug-in handshake
 
 /** Result of a vehicle command (start/stop/setAmps/etc). */
 export interface CommandResult {
@@ -204,43 +206,112 @@ export class VehicleManager {
     try {
       const logs = await this.db.getLastControllerLogPerVehicle();
       const log = logs.find((l) => l.vehicleId === vehicleId);
-      if (!log) return;
+      if (log) {
+        const logMs = new Date(log.timestamp + "Z").getTime();
+        const logAge = Date.now() - logMs;
+        const inputs = parseDecisionInputs(log.inputsJson);
+        if (
+          Number.isFinite(logAge) && logAge < COLD_SEED_MAX_AGE_MS &&
+          inputs?.vehicleState
+        ) {
+          const vs = inputs.vehicleState;
+          const isRecent = logAge < RECENT_LOG_MS;
+          middleware.seedState({
+            vehicleId,
+            vehicleName,
+            batteryLevel: vs.batteryLevel,
+            chargeLimit: vs.chargeLimit,
+            // Only trust active charging across an immediate (<2 min) restart;
+            // older cold seeds restore home/plug/SOC so scheduled or solar wakes
+            // still work without falsely claiming the sleeping car is charging.
+            isCharging: isRecent ? vs.isCharging : false,
+            isPluggedIn: vs.isPluggedIn,
+            isOnline: false,
+            chargeAmps: vs.chargeAmps,
+            chargeAmpsMax: vs.chargeAmpsMax,
+            chargeAmpsMin: vs.chargeAmpsMin,
+            chargePowerKw: 0,
+            chargerVoltage: 0,
+            chargerPhases: 1,
+            energyAddedKwh: 0,
+            minutesToFull: 0,
+            chargePortOpen: vs.isPluggedIn,
+            lastUpdated: isRecent
+              ? new Date().toISOString()
+              : new Date(logMs).toISOString(),
+            latitude: vs.latitude ?? null,
+            longitude: vs.longitude ?? null,
+          });
+          this.plugTrackers.set(vehicleId, {
+            wasPluggedIn: vs.isPluggedIn,
+            wasHome: null,
+            initialized: true,
+          });
+          this.logger.info(
+            isRecent
+              ? `${vehicleName}: seeded from log (${
+                Math.round(logAge / 1000)
+              }s old)`
+              : `${vehicleName}: cold-seeded position/plug state from log (${
+                Math.round(logAge / 60_000)
+              }m old)`,
+          );
+          return;
+        }
+      }
 
-      const logAge = Date.now() - new Date(log.timestamp + "Z").getTime();
-      if (logAge >= RECENT_LOG_MS) return;
+      // Fallback when the newest controller log had vehicleState=null (e.g.
+      // back-to-back container restarts while the car stayed asleep): seed
+      // cold state from the latest vehicle_poll_logs row within 24 hours.
+      const pollPage = await this.db.logs.getVehiclePollLogsPaginated({
+        vehicleId,
+        limit: 1,
+        offset: 0,
+      });
+      const pollRow = pollPage.rows[0];
+      if (!pollRow) return;
+      const pollMs = new Date(pollRow.timestamp + "Z").getTime();
+      const pollAge = Date.now() - pollMs;
+      if (!Number.isFinite(pollAge) || pollAge >= COLD_SEED_MAX_AGE_MS) return;
 
-      const inputs = parseDecisionInputs(log.inputsJson);
-      if (!inputs?.vehicleState) return;
-      const vs = inputs.vehicleState;
+      const [homeLat, homeLng] = pollRow.isHome
+        ? await Promise.all([
+          this.db.getConfig("home_latitude"),
+          this.db.getConfig("home_longitude"),
+        ])
+        : [null, null];
+      const home = parseHomeCoords(homeLat, homeLng);
 
       middleware.seedState({
         vehicleId,
         vehicleName,
-        batteryLevel: vs.batteryLevel,
-        chargeLimit: vs.chargeLimit,
-        isCharging: vs.isCharging,
-        isPluggedIn: vs.isPluggedIn,
+        batteryLevel: pollRow.batteryLevel,
+        chargeLimit: pollRow.chargeLimit,
+        isCharging: false,
+        isPluggedIn: pollRow.isPluggedIn,
         isOnline: false,
-        chargeAmps: vs.chargeAmps,
-        chargeAmpsMax: vs.chargeAmpsMax,
-        chargeAmpsMin: vs.chargeAmpsMin,
+        chargeAmps: pollRow.chargeAmps,
+        chargeAmpsMax: pollRow.chargeAmpsMax,
+        chargeAmpsMin: 5,
         chargePowerKw: 0,
-        chargerVoltage: 0,
+        chargerVoltage: pollRow.chargerVoltage,
         chargerPhases: 1,
-        energyAddedKwh: 0,
+        energyAddedKwh: pollRow.energyAddedKwh,
         minutesToFull: 0,
-        chargePortOpen: vs.isPluggedIn,
-        lastUpdated: new Date().toISOString(),
-        latitude: vs.latitude ?? null,
-        longitude: vs.longitude ?? null,
+        chargePortOpen: pollRow.isPluggedIn,
+        lastUpdated: new Date(pollMs).toISOString(),
+        latitude: pollRow.isHome && home ? home.lat : null,
+        longitude: pollRow.isHome && home ? home.lng : null,
       });
       this.plugTrackers.set(vehicleId, {
-        wasPluggedIn: vs.isPluggedIn,
+        wasPluggedIn: pollRow.isPluggedIn,
         wasHome: null,
         initialized: true,
       });
       this.logger.info(
-        `${vehicleName}: seeded from log (${Math.round(logAge / 1000)}s old)`,
+        `${vehicleName}: cold-seeded from vehicle poll log (${
+          Math.round(pollAge / 60_000)
+        }m old)`,
       );
     } catch (e) {
       this.logger.debug(
@@ -409,6 +480,23 @@ export class VehicleManager {
       previous.chargeLimit !== state.chargeLimit ||
       previous.chargeAmps !== state.chargeAmps
     );
+    // If Fleet Telemetry confirms power is now flowing (e.g. charger finished
+    // plug-in handshake), immediately lift any short no_power handshake backoff
+    // so the controller can adjust amps without waiting.
+    if (
+      state.isCharging ||
+      (update.detailedChargeState !== undefined &&
+        update.detailedChargeState !== "NoPower" &&
+        update.detailedChargeState !== "Disconnected")
+    ) {
+      const bs = this.commandBackoff.get(resolvedId);
+      if (bs && bs.failures === 1 && bs.backoffUntil !== null) {
+        const remaining = bs.backoffUntil - Date.now();
+        if (remaining > 0 && remaining <= NO_POWER_INITIAL_BACKOFF_SEC * 1000) {
+          this.resetCommandBackoff(resolvedId);
+        }
+      }
+    }
     if (
       significantChange && !(await isExternallyControlled(this.db, resolvedId))
     ) {
@@ -922,13 +1010,23 @@ export class VehicleManager {
     const bs = existing ?? { failures: 0, backoffUntil: null };
     if (!existing) this.commandBackoff.set(vehicleId, bs);
     bs.failures++;
+
+    const errorMsg = error instanceof Error ? error.message : String(error);
+    const isTransientNoPower = /\bno_power\b/i.test(errorMsg);
+    if (isTransientNoPower && bs.failures === 1) {
+      bs.backoffUntil = Date.now() + NO_POWER_INITIAL_BACKOFF_SEC * 1000;
+      this.logger.info(
+        `Transient no_power for ${vehicleId} — retrying in ${NO_POWER_INITIAL_BACKOFF_SEC}s (${errorMsg})`,
+      );
+      return;
+    }
+
     const backoffSec = Math.min(
       MAX_COMMAND_BACKOFF_SEC,
-      30 * Math.pow(2, bs.failures - 1),
+      30 * Math.pow(2, Math.max(0, bs.failures - 1)),
     );
     bs.backoffUntil = Date.now() + backoffSec * 1000;
 
-    const errorMsg = error instanceof Error ? error.message : String(error);
     const cached = this.vehicles.get(vehicleId)?.middleware.getCachedState();
     const vehicleName = cached?.vehicleName ?? vehicleId;
     this.reportVehicleError(vehicleId, vehicleName, errorMsg, "command");

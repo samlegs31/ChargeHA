@@ -59,3 +59,39 @@ Deno.test("simultaneous runOnce callers share a single controller cycle", async 
     ctx.db.close();
   }
 });
+
+Deno.test("reactive control ignores internal runtime and appearance config_changed writes", async () => {
+  using time = new FakeTime(Date.now());
+  const ctx = await setupController();
+  const controller = testable(ctx.controller);
+  let cycles = 0;
+  const run = ctx.controller.runOnce.bind(ctx.controller);
+  ctx.controller.runOnce = () => {
+    cycles++;
+    return run();
+  };
+  try {
+    controller.start();
+    ctx.trackingEmitter.emit("config_changed", {
+      key: "runtime.gate_state_v1",
+    });
+    ctx.trackingEmitter.emit("config_changed", {
+      key: "runtime.solar_prediction_v2",
+    });
+    ctx.trackingEmitter.emit("config_changed", {
+      key: "tesla.vehicle_appearance.VIN1",
+    });
+    await time.tickAsync(5_000);
+    assertEquals(cycles, 0);
+
+    // Oscillation runtime state and normal user config still trigger immediately
+    ctx.trackingEmitter.emit("config_changed", {
+      key: "runtime.oscillation_by_vehicle",
+    });
+    await time.tickAsync(1);
+    assertEquals(cycles, 1);
+  } finally {
+    ctx.controller.stop();
+    ctx.db.close();
+  }
+});

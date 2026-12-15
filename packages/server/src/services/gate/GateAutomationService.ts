@@ -48,6 +48,9 @@ export interface VehicleGateRuntime {
   connected: boolean;
   leavingParkedSinceMs: number | null;
   lastSignalAt: string | null;
+  lastPersistedLat?: number | null;
+  lastPersistedLon?: number | null;
+  lastPersistedCoordsAtMs?: number;
 }
 
 interface PersistedGateStateV1 {
@@ -134,6 +137,10 @@ const VEHICLE_CACHE_TTL_MS = 30_000;
 const MAX_RECENT_TRIGGERS = 20;
 const APPROACH_MIN_DECREASE_M = 2;
 const SPEED_ANTICIPATION_FRESH_MS = 15_000;
+// Steady-state GPS packets within awayRadiusM (now 1 Hz) do not need to write
+// SQLite every second when the car is stationary or has not changed state.
+const STEADY_LOCATION_PERSIST_INTERVAL_MS = 30_000;
+const STEADY_LOCATION_PERSIST_MIN_MOVE_M = 5;
 
 function parsePositiveNumber(
   raw: string | undefined,
@@ -412,6 +419,11 @@ export class GateAutomationService {
               lastSignalAt: typeof saved.lastSignalAt === "string"
                 ? saved.lastSignalAt
                 : null,
+              lastPersistedLat: lat,
+              lastPersistedLon: lon,
+              lastPersistedCoordsAtMs: lat !== null && lon !== null
+                ? this.now()
+                : 0,
             });
           }
         }
@@ -822,8 +834,10 @@ export class GateAutomationService {
       }
 
       const depDist = this.departureZoneDistanceM(v, zones);
-      this.maybeResetAbortedDeparture(v, nowMs, depDist);
-      await this.persistState();
+      const resetAborted = this.maybeResetAbortedDeparture(v, nowMs, depDist);
+      if (resetAborted || this.shouldPersistSteadyLocation(v, nowMs)) {
+        await this.persistState();
+      }
       return;
     }
 
@@ -846,6 +860,8 @@ export class GateAutomationService {
       }
 
       const prevGear = v.gear;
+      const prevState = v.state;
+      const prevLeavingParkedSinceMs = v.leavingParkedSinceMs;
       const newGear = signal.gear;
 
       // Reset an aborted departure if the car stayed parked beyond the window and
@@ -887,13 +903,25 @@ export class GateAutomationService {
           v.leavingParkedSinceMs ??= nowMs;
           this.maybeResetAbortedDeparture(v, nowMs, depDist);
         }
-        await this.persistState();
+        if (
+          prevGear !== newGear ||
+          v.state !== prevState ||
+          v.leavingParkedSinceMs !== prevLeavingParkedSinceMs
+        ) {
+          await this.persistState();
+        }
         return;
       }
 
       if (newGear === "R") {
         v.leavingParkedSinceMs = null;
-        await this.persistState();
+        if (
+          prevGear !== newGear ||
+          v.state !== prevState ||
+          v.leavingParkedSinceMs !== prevLeavingParkedSinceMs
+        ) {
+          await this.persistState();
+        }
         return;
       }
 
@@ -979,7 +1007,13 @@ export class GateAutomationService {
         }
       }
 
-      await this.persistState();
+      if (
+        prevGear !== newGear ||
+        v.state !== prevState ||
+        v.leavingParkedSinceMs !== prevLeavingParkedSinceMs
+      ) {
+        await this.persistState();
+      }
       return;
     }
 
@@ -1380,9 +1414,41 @@ export class GateAutomationService {
     return allResults;
   }
 
+  private shouldPersistSteadyLocation(
+    v: VehicleGateRuntime,
+    nowMs: number,
+  ): boolean {
+    if (v.latitude === null || v.longitude === null) return false;
+    if (
+      v.lastPersistedLat === undefined ||
+      v.lastPersistedLat === null ||
+      v.lastPersistedLon === undefined ||
+      v.lastPersistedLon === null
+    ) {
+      return true;
+    }
+    const lastAt = v.lastPersistedCoordsAtMs ?? 0;
+    if (
+      nowMs >= lastAt && nowMs - lastAt < STEADY_LOCATION_PERSIST_INTERVAL_MS
+    ) {
+      return false;
+    }
+    const movedM = haversineMetres(
+      v.lastPersistedLat,
+      v.lastPersistedLon,
+      v.latitude,
+      v.longitude,
+    );
+    return movedM >= STEADY_LOCATION_PERSIST_MIN_MOVE_M;
+  }
+
   private persistState(): Promise<void> {
+    const persistedAtMs = this.now();
     const vehiclesRecord: PersistedGateStateV1["vehicles"] = {};
     for (const [vin, v] of this.vehicles.entries()) {
+      v.lastPersistedLat = v.latitude;
+      v.lastPersistedLon = v.longitude;
+      v.lastPersistedCoordsAtMs = persistedAtMs;
       vehiclesRecord[vin] = {
         state: v.state,
         gear: v.gear,

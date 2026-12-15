@@ -41,7 +41,7 @@ function extractBatterySoc(inverters: unknown): number | null {
 
 const METER_VOLTAGE_CACHE_MS = 60_000;
 const LOCAL_REQUEST_TIMEOUT_MS = 4_000;
-const LOCAL_RETRY_DELAY_MS = 300;
+const LOCAL_RETRY_DELAY_MS = 600;
 
 export class FroniusLocalAdapter implements EnergySourceAdapter {
   pollIntervalSeconds(): number {

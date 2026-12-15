@@ -230,6 +230,36 @@ describe("EnergyPoller", () => {
         (failureEvents[0].data as { error: string }).error,
       ).toBe("string error");
     });
+
+    it("absorbs a single transient failure when a fresh good reading exists, and fails closed on the 2nd", async () => {
+      const freshTs = new Date().toISOString();
+      adapter.getRealtimeData = () =>
+        Promise.resolve({ ...BASE_REALTIME, lastUpdated: freshTs });
+      await testable(poller).poll();
+      emitter.events = [];
+
+      // 1st transient failure -> preserves good reading, emits only energy_poll_failure
+      adapter.getRealtimeData = () => Promise.reject(new Error("timeout"));
+      await testable(poller).poll();
+
+      const snap1 = poller.tryGetRealtimeSnapshot();
+      assertExists(snap1);
+      expect(snap1.realtime.solarProductionW).toBe(5000);
+      expect(snap1.realtime.pollFailed).toBeUndefined();
+      expect(emitter.events.filter((e) => e.type === "energy_update"))
+        .toHaveLength(0);
+      expect(emitter.events.filter((e) => e.type === "energy_poll_failure"))
+        .toHaveLength(1);
+
+      // 2nd consecutive failure -> emits zero-valued pollFailed=true breadcrumb
+      await testable(poller).poll();
+      const snap2 = poller.tryGetRealtimeSnapshot();
+      assertExists(snap2);
+      expect(snap2.realtime.pollFailed).toBe(true);
+      expect(snap2.realtime.solarProductionW).toBe(0);
+      expect(emitter.events.filter((e) => e.type === "energy_update"))
+        .toHaveLength(1);
+    });
   });
 
   it("skips a new poll while the previous poll is still in flight", async () => {

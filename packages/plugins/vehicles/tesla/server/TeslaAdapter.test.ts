@@ -268,6 +268,32 @@ describe("TeslaAdapter", () => {
       expect(result).toBe(true);
     });
 
+    it("startCharging throws TeslaApiError(409) when rejected with no_power", async () => {
+      responseOverrides.set(
+        `/api/1/vehicles/${VIN}/command/charge_start`,
+        {
+          status: 200,
+          body: {
+            response: {
+              result: false,
+              reason: "car could not execute command: no_power",
+            },
+          },
+        },
+      );
+
+      const err = await adapter.startCharging(c("controller:schedule:start"))
+        .then(
+          () => {
+            throw new Error("should not resolve");
+          },
+          (e: unknown) => e,
+        );
+      expect(err).toBeInstanceOf(TeslaApiError);
+      expect((err as TeslaApiError).statusCode).toBe(409);
+      expect((err as TeslaApiError).message).toContain("no_power");
+    });
+
     it("stopCharging sends POST to charge_stop", async () => {
       const result = await adapter.stopCharging(c("test:stop"));
       expect(result).toBe(true);
@@ -507,6 +533,43 @@ describe("TeslaAdapter", () => {
       }
       expect(caught).toBeInstanceOf(TeslaApiError);
       expect((caught as TeslaApiError).statusCode).toBe(502);
+    });
+
+    it("compacts and deduplicates unchanged online-check /vehicles logs within 15 minutes", async () => {
+      using time = new FakeTime(Date.now());
+      loggedPayloads.length = 0;
+
+      await adapter.isVehicleOnline(c("controller"));
+      await adapter.isVehicleOnline(c("controller"));
+      await adapter.isVehicleOnline(c("controller"));
+
+      const initialLogs = loggedPayloads.filter((l) =>
+        l.message === "GET /api/1/vehicles"
+      );
+      expect(initialLogs).toHaveLength(1);
+      assertExists(initialLogs[0].payload);
+      expect(initialLogs[0].payload).not.toContain("display_name");
+      const parsed = JSON.parse(initialLogs[0].payload);
+      expect(parsed.response.response).toEqual([{ vin: VIN, state: "online" }]);
+
+      // State transition (online -> asleep) logs immediately
+      responseOverrides.set("/api/1/vehicles", {
+        status: 200,
+        body: {
+          response: [{ vin: VIN, state: "asleep", display_name: "My Model 3" }],
+        },
+      });
+      await adapter.isVehicleOnline(c("controller"));
+      expect(
+        loggedPayloads.filter((l) => l.message === "GET /api/1/vehicles"),
+      ).toHaveLength(2);
+
+      // Same asleep state after 15 minutes emits heartbeat
+      time.tick(15 * 60_000);
+      await adapter.isVehicleOnline(c("controller"));
+      expect(
+        loggedPayloads.filter((l) => l.message === "GET /api/1/vehicles"),
+      ).toHaveLength(3);
     });
   });
 });

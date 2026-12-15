@@ -8,6 +8,9 @@ import type { Logger } from "../lib/Logger.ts";
 import { ServiceError } from "../lib/ServiceError.ts";
 
 const CUMULATIVE_REFRESH_MS = 60_000;
+// Absorb a single transient local inverter hiccup while a fresh good reading
+// is still within getRealtimeMaxAgeMs(); fail closed on the 2nd consecutive miss.
+const TRANSIENT_POLL_FAILURE_TOLERANCE = 2;
 
 export class EnergyPoller {
   private readonly em: EnergyAdapterManager;
@@ -21,6 +24,7 @@ export class EnergyPoller {
   private latestCumulative: CumulativeEnergyData | null = null;
   private lastCumulativeRefreshAt = 0;
   private timezoneCache: string | null = null;
+  private consecutivePollFailures = 0;
 
   constructor(
     em: EnergyAdapterManager,
@@ -88,6 +92,7 @@ export class EnergyPoller {
     // populates it, which is the correct semantic when reconfiguring.
     this.latestRealtime = null;
     this.latestCumulative = null;
+    this.consecutivePollFailures = 0;
   }
 
   /** Stop and restart polling (picks up new adapter poll interval). */
@@ -165,6 +170,7 @@ export class EnergyPoller {
 
       this.latestRealtime = realtime;
       this.latestCumulative = cumulative;
+      this.consecutivePollFailures = 0;
 
       // Emit energy update for tRPC subscriptions and DataRecorder
       this.eventEmitter.emit("energy_update", { ...realtime, ...cumulative });
@@ -172,6 +178,28 @@ export class EnergyPoller {
       // Emit poll success for notification listener
       this.eventEmitter.emit("energy_poll_success", {});
     } catch (error) {
+      this.consecutivePollFailures++;
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      const lastGood = this.latestRealtime;
+      const lastGoodAgeMs = lastGood && !lastGood.pollFailed
+        ? Date.now() - Date.parse(lastGood.lastUpdated)
+        : Infinity;
+      const canAbsorbTransientFailure =
+        this.consecutivePollFailures < TRANSIENT_POLL_FAILURE_TOLERANCE &&
+        Number.isFinite(lastGoodAgeMs) &&
+        lastGoodAgeMs >= 0 &&
+        lastGoodAgeMs < this.getRealtimeMaxAgeMs();
+
+      if (canAbsorbTransientFailure) {
+        this.logger.warn(
+          `Transient poll failure (${this.consecutivePollFailures}/${TRANSIENT_POLL_FAILURE_TOLERANCE}), holding last valid reading (${
+            Math.round(lastGoodAgeMs / 1000)
+          }s old): ${errorMsg}`,
+        );
+        this.eventEmitter.emit("energy_poll_failure", { error: errorMsg });
+        return;
+      }
+
       this.logger.error("Poll failed:", error);
 
       // Record the failure as a zero-valued breadcrumb so DataRecorder writes a
@@ -187,7 +215,7 @@ export class EnergyPoller {
         gridVoltageV: null,
         lastUpdated: new Date().toISOString(),
         pollFailed: true,
-        pollError: error instanceof Error ? error.message : String(error),
+        pollError: errorMsg,
       };
       const failedCumulative = await this.buildCumulativeFromDb();
 
@@ -199,9 +227,7 @@ export class EnergyPoller {
       });
 
       // Emit poll failure for notification listener
-      this.eventEmitter.emit("energy_poll_failure", {
-        error: error instanceof Error ? error.message : String(error),
-      });
+      this.eventEmitter.emit("energy_poll_failure", { error: errorMsg });
       // Don't rethrow — polling continues on next interval
     }
   }

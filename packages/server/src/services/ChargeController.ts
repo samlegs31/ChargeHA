@@ -48,6 +48,24 @@ const PRUNE_EVERY_N_LOOPS = 100;
 // Persist identical "none" decisions at most every 5 minutes per vehicle
 const LOG_HEARTBEAT_MS = 5 * 60_000;
 
+/** Ignore internal runtime / appearance writes so high-frequency background
+ *  state persistence (e.g. 1 Hz gate GPS, solar forecast learning) never
+ *  triggers redundant ChargeController cycles. */
+function shouldTriggerCycleForConfigKey(key: string): boolean {
+  if (key.startsWith("tesla.vehicle_appearance.")) return false;
+  if (key.startsWith("runtime.") && key !== OSCILLATION_BY_VEHICLE_KEY) {
+    return false;
+  }
+  return true;
+}
+
+/** Normalize fluctuating numeric measurements (watts, SOC %, elapsed seconds)
+ *  inside action="none" log text so steady waiting states respect the 5-minute
+ *  heartbeat instead of writing a new SQLite row every 4 seconds. */
+function normalizeLogTelemetrySignature(text: string): string {
+  return text.replace(/-?\d+(?:\.\d+)?/g, "#");
+}
+
 /** Structured inputs snapshot captured each decision cycle. */
 export interface DecisionInputs {
   energy: {
@@ -171,7 +189,9 @@ export class ChargeController {
       ),
       this.eventEmitter.subscribe(
         "config_changed",
-        () => this.requestEarlyCycle(),
+        ({ key }) => {
+          if (shouldTriggerCycleForConfigKey(key)) this.requestEarlyCycle();
+        },
       ),
     ];
     this.logger.info("Started");
@@ -572,9 +592,9 @@ export class ChargeController {
     const signature = JSON.stringify([
       entry.mode,
       entry.action,
-      entry.actionDetail,
+      normalizeLogTelemetrySignature(entry.actionDetail),
       entry.targetAmps,
-      entry.checksJson,
+      normalizeLogTelemetrySignature(entry.checksJson),
     ]);
     if (entry.action !== "none") {
       this.lastPersistedLogs.set(entry.vehicleId, {

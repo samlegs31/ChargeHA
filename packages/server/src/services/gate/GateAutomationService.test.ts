@@ -916,4 +916,50 @@ describe("GateAutomationService state machine & safety invariants", () => {
       beforeRestart.lastTrigger?.timestamp,
     );
   });
+
+  it("12. Throttle les écritures SQLite sur les paquets GPS 1 Hz stationnaires à la maison", async () => {
+    const h = createFakeHarness({ dryRun: true });
+    await h.service.initFromDatabase();
+    const initialJson = h.getPersistedJson();
+
+    // Send 10 stationary 1 Hz GPS fixes at the gate/parking (HOME_PARKED)
+    for (let i = 0; i < 10; i++) {
+      await h.service.handleSignal({
+        type: "location",
+        vin: VIN_FRIDAY,
+        ...offsetNorth(GATE_COORDS, i % 2 === 0 ? 1 : 2),
+        receivedAtMs: h.advanceSeconds(1),
+      });
+    }
+    // First fix seeds lastPersistedCoords; subsequent 9 stationary 1 Hz fixes
+    // within 30s / <5m must NOT rewrite runtime.gate_state_v1 every second.
+    const afterFirstBurst = h.getPersistedJson();
+    expect(afterFirstBurst).not.toBe(initialJson);
+    const parsed1 = JSON.parse(afterFirstBurst!);
+    const firstPersistedSignalAt = parsed1.vehicles[VIN_FRIDAY].lastSignalAt;
+
+    // 10 more stationary fixes 1s apart -> persisted lastSignalAt stays frozen
+    for (let i = 0; i < 10; i++) {
+      await h.service.handleSignal({
+        type: "location",
+        vin: VIN_FRIDAY,
+        ...offsetNorth(GATE_COORDS, 1.5),
+        receivedAtMs: h.advanceSeconds(1),
+      });
+    }
+    const parsed2 = JSON.parse(h.getPersistedJson()!);
+    expect(parsed2.vehicles[VIN_FRIDAY].lastSignalAt).toBe(
+      firstPersistedSignalAt,
+    );
+
+    // State transition (HOME_PARKED -> AWAY > 250m) persists immediately
+    await h.service.handleSignal({
+      type: "location",
+      vin: VIN_FRIDAY,
+      ...offsetNorth(GATE_COORDS, 300),
+      receivedAtMs: h.advanceSeconds(1),
+    });
+    const parsed3 = JSON.parse(h.getPersistedJson()!);
+    expect(parsed3.vehicles[VIN_FRIDAY].state).toBe("AWAY");
+  });
 });

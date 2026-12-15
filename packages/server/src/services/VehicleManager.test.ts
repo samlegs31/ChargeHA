@@ -1068,4 +1068,81 @@ describe("VehicleManager", () => {
       expect(telemetryEvents).toHaveLength(1);
     });
   });
+
+  describe("cold seeding and transient no_power backoff", () => {
+    it("cold-seeds home/plug/SOC state from a 4-hour-old controller log with isCharging=false", async () => {
+      await db.setConfig("home_latitude", "43.5131");
+      await db.setConfig("home_longitude", "1.6920");
+      await db.insertControllerLogEntries([{
+        vehicleId: "VIN1",
+        vehicleName: "Test Car",
+        mode: "auto",
+        inputsJson: JSON.stringify({
+          vehicleState: {
+            batteryLevel: 58,
+            chargeLimit: 80,
+            isCharging: true,
+            isPluggedIn: true,
+            chargeAmps: 16,
+            chargeAmpsMax: 32,
+            chargeAmpsMin: 5,
+            latitude: 43.5131,
+            longitude: 1.6920,
+          },
+        }),
+        checksJson: "[]",
+        action: "none",
+        actionDetail: "Idle",
+        targetAmps: null,
+        traceId: "test",
+      }]);
+      // Backdate log by 4 hours (> 2 min RECENT_LOG_MS, < 24h COLD_SEED_MAX_AGE_MS)
+      db.getDriver().prepare(
+        "UPDATE controller_logs SET timestamp = datetime('now', '-4 hours')",
+      ).run();
+
+      await manager.addVehicle(VEHICLE_ROW);
+      const state = await manager.getState("VIN1");
+      assertExists(state);
+      expect(state.batteryLevel).toBe(58);
+      expect(state.isPluggedIn).toBe(true);
+      expect(state.isHome).toBe(true);
+      expect(state.isCharging).toBe(false);
+    });
+
+    it("applies silent 8s backoff on first transient no_power and lifts it once telemetry confirms power", async () => {
+      await manager.addVehicle(VEHICLE_ROW);
+      const mw = middlewares.get("VIN1");
+      assertExists(mw);
+      mw.startCharging = () =>
+        Promise.reject(
+          new Error("Vehicle cannot execute charge_start: no_power"),
+        );
+
+      const first = await manager.startChargingAt(
+        "VIN1",
+        16,
+        { origin: "controller:schedule", traceId: "t1" },
+        { ...MOCK_STATE, isCharging: false, chargeAmps: 16 },
+      );
+      expect(first.success).toBe(false);
+      // Silent on attempt #1: no vehicle_error emitted, short <=8s backoff
+      expect(manager.getVehicleError("VIN1")).toBeNull();
+      const bo = manager.isBackedOff("VIN1");
+      expect(bo.backedOff).toBe(true);
+      expect(bo.remainingMs ?? 99999).toBeLessThanOrEqual(8_000);
+
+      // Fleet Telemetry confirms charger is now Charging -> lifts short backoff immediately
+      (mw as VehicleMiddleware).applyTelemetryUpdate = (upd) => ({
+        ...MOCK_STATE,
+        isCharging: upd.detailedChargeState === "Charging",
+        lastUpdated: new Date(upd.receivedAtMs).toISOString(),
+      });
+      await manager.ingestTelemetryUpdate("VIN1", {
+        receivedAtMs: Date.now() + 1_000,
+        detailedChargeState: "Charging",
+      });
+      expect(manager.isBackedOff("VIN1").backedOff).toBe(false);
+    });
+  });
 });

@@ -9,6 +9,7 @@ import type {
   VehicleAdapter,
 } from "@chargeha/shared";
 import type {
+  DetailedChargeState,
   VehicleMiddleware,
   VehicleRequestContext,
   VehicleTelemetryUpdate,
@@ -49,6 +50,10 @@ const SLEEP_ALLOWANCE_UNPLUGGED_MS = 20 * 60_000;
 const COMMAND_TELEMETRY_GRACE_MS = 15_000;
 const TELEMETRY_CHARGING_STALE_MS = 90_000;
 const TELEMETRY_IDLE_STALE_MS = 10 * 60_000;
+// While Fleet Telemetry reports DetailedChargeState=NoPower right after plug-in
+// (EVSE contactor handshake typically takes 1-4s), defer automatic charge_start
+// rather than sending a command guaranteed to fail with `no_power`.
+const NO_POWER_TELEMETRY_HOLD_MS = 15_000;
 const DEFAULT_MIN_CHARGE_AMPS = 5;
 const DEFAULT_MAX_CHARGE_AMPS = 32;
 
@@ -83,6 +88,8 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
   private telemetryConnected = false;
   private lastTelemetryAtMs = 0;
   private lastChargingTelemetryAtMs = 0;
+  private detailedChargeState: DetailedChargeState | null = null;
+  private lastDetailedChargeStateAtMs = 0;
   private pendingCommandTelemetrySinceMs: number | null = null;
   private pendingTelemetryFields: Partial<VehicleTelemetryUpdate> = {};
 
@@ -140,6 +147,8 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
 
     if (update.connected === false) {
       this.telemetryConnected = false;
+      this.detailedChargeState = null;
+      this.lastDetailedChargeStateAtMs = 0;
       this.clearOnlineConfirmation();
       return null;
     }
@@ -265,6 +274,11 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
     }
 
     if (update.detailedChargeState !== undefined) {
+      this.detailedChargeState = update.detailedChargeState;
+      this.lastDetailedChargeStateAtMs = Math.max(
+        this.lastDetailedChargeStateAtMs,
+        nowMs,
+      );
       switch (update.detailedChargeState) {
         case "Disconnected":
           next.isPluggedIn = false;
@@ -477,6 +491,17 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
 
   async startCharging(ctx: CallContext): Promise<boolean> {
     this.logger.debug(`startCharging origin=${ctx.origin}`);
+    if (
+      ctx.origin.startsWith("controller:") &&
+      this.hasFreshTelemetryStream() &&
+      this.detailedChargeState === "NoPower" &&
+      Date.now() - this.lastDetailedChargeStateAtMs < NO_POWER_TELEMETRY_HOLD_MS
+    ) {
+      this.logger.info(
+        "Deferring automatic charge_start while Fleet Telemetry reports NoPower (EVSE handshake)",
+      );
+      throw new Error("Charger handshake in progress (no_power)");
+    }
     let safeStartRejected = false;
     const ok = await this.executeWithOnline(ctx, async () => {
       // VehicleManager can legitimately skip setChargeAmps when the cached
@@ -809,6 +834,7 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
         isQuotaOrAuthError(error) ||
         isRateLimitError(error) ||
         isSoftwareUpdateError(error) ||
+        isNoPowerError(error) ||
         (options.allowWakeOnRetry === false && isOfflineOrAsleepError(error))
       ) {
         throw error;
@@ -940,6 +966,8 @@ export class TeslaVehicleMiddleware implements VehicleMiddleware {
     const now = Date.now();
     this.lastFetchAtMs = now;
     this.pendingCommandTelemetrySinceMs = null;
+    this.detailedChargeState = null;
+    this.lastDetailedChargeStateAtMs = 0;
     if (state.isOnline) {
       this.markOnlineConfirmed(now);
       if (!state.isPluggedIn) {
@@ -1023,6 +1051,10 @@ function isRateLimitError(error: unknown): boolean {
 
 function isSoftwareUpdateError(error: unknown): boolean {
   return /software_update_in_progress/i.test(getErrorMessage(error));
+}
+
+function isNoPowerError(error: unknown): boolean {
+  return /\bno_power\b/i.test(getErrorMessage(error));
 }
 
 function isOfflineOrAsleepError(error: unknown): boolean {

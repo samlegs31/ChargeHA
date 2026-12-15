@@ -238,3 +238,84 @@ Deno.test("ChargeController deduplicates identical action=none logs within 5 min
     ctx.db.close();
   }
 });
+
+Deno.test("ChargeController deduplicates fluctuating telemetry values in action=none waiting logs within 5 minutes", async () => {
+  using time = new FakeTime(Date.now());
+  const ctx = await setupController(
+    { isCharging: false, isPluggedIn: true, batteryLevel: 55, chargeLimit: 80 },
+    "auto",
+    {
+      ...BASE_ENERGY,
+      solarProductionW: 1200,
+      batterySoc: 92,
+      batteryPowerW: 529,
+      lastUpdated: new Date().toISOString(),
+    },
+  );
+  try {
+    await ctx.db.setConfig("battery_priority_enabled", "true");
+    await ctx.db.setConfig("battery_priority_limit", "90");
+
+    await ctx.runOneLoop();
+    assertEquals(
+      (await ctx.db.logs.getControllerLogs({ limit: 50, offset: 0 })).total,
+      1,
+    );
+
+    // Fluctuating discharge watts (529W -> 602W -> 480W -> 715W) must not
+    // bypass the 5-minute action=none heartbeat.
+    for (const dischargeW of [602, 480, 715]) {
+      time.tick(4_000);
+      assertExists(ctx.poller.snapshot);
+      ctx.poller.snapshot.realtime = {
+        ...BASE_ENERGY,
+        solarProductionW: 1200,
+        batterySoc: 92,
+        batteryPowerW: dischargeW,
+        lastUpdated: new Date().toISOString(),
+      };
+      await ctx.runOneLoop();
+    }
+    assertEquals(
+      (await ctx.db.logs.getControllerLogs({ limit: 50, offset: 0 })).total,
+      1,
+    );
+
+    // A genuine reason transition (battery SOC drops below limit) logs immediately.
+    time.tick(4_000);
+    assertExists(ctx.poller.snapshot);
+    ctx.poller.snapshot.realtime = {
+      ...BASE_ENERGY,
+      solarProductionW: 1200,
+      batterySoc: 85,
+      batteryPowerW: 0,
+      lastUpdated: new Date().toISOString(),
+    };
+    await ctx.runOneLoop();
+    assertEquals(
+      (await ctx.db.logs.getControllerLogs({ limit: 50, offset: 0 })).total,
+      2,
+    );
+
+    // Fluctuating SOC below limit (85% -> 84% -> 83%) stays deduplicated.
+    for (const soc of [84, 83]) {
+      time.tick(4_000);
+      assertExists(ctx.poller.snapshot);
+      ctx.poller.snapshot.realtime = {
+        ...BASE_ENERGY,
+        solarProductionW: 1200,
+        batterySoc: soc,
+        batteryPowerW: 0,
+        lastUpdated: new Date().toISOString(),
+      };
+      await ctx.runOneLoop();
+    }
+    assertEquals(
+      (await ctx.db.logs.getControllerLogs({ limit: 50, offset: 0 })).total,
+      2,
+    );
+  } finally {
+    ctx.controller.stop();
+    ctx.db.close();
+  }
+});

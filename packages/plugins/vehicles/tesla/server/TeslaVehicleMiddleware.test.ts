@@ -896,5 +896,49 @@ describe("TeslaVehicleMiddleware", () => {
       expect(ready?.chargeLimit).toBe(80);
       expect(ready?.latitude).toBe(43.5131);
     });
+
+    it("defers automatic charge_start without REST calls while Fleet Telemetry reports NoPower", async () => {
+      middleware.seedState(
+        buildVehicleChargeState({
+          isOnline: true,
+          isPluggedIn: true,
+          isCharging: false,
+          batteryLevel: 56,
+          chargeLimit: 80,
+          chargeAmps: 16,
+          chargeAmpsMax: 32,
+        }),
+      );
+      middleware.applyTelemetryUpdate({
+        receivedAtMs: Date.now(),
+        detailedChargeState: "NoPower",
+      });
+      adapter.startChargingCalls = 0;
+      adapter.getChargeStateCalls = 0;
+      adapter.isVehicleOnlineCalls = 0;
+
+      let caught: unknown = null;
+      try {
+        await middleware.startCharging(cc("controller:schedule:start"));
+      } catch (e) {
+        caught = e;
+      }
+      expect(caught).toBeInstanceOf(Error);
+      expect((caught as Error).message).toContain("no_power");
+      expect(adapter.startChargingCalls).toBe(0);
+      expect(adapter.getChargeStateCalls).toBe(0);
+      expect(adapter.isVehicleOnlineCalls).toBe(0);
+
+      // Once EVSE handshake finishes (Stopped), automatic startCharging proceeds
+      middleware.applyTelemetryUpdate({
+        receivedAtMs: Date.now() + 2_000,
+        detailedChargeState: "Stopped",
+      });
+      const ok = await middleware.startCharging(
+        cc("controller:schedule:start"),
+      );
+      expect(ok).toBe(true);
+      expect(adapter.startChargingCalls).toBe(1);
+    });
   });
 });

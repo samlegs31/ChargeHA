@@ -94,6 +94,8 @@
   "packages/server/src/services/ConfigService.test.ts",
   "packages/server/src/services/DataRecorder.ts",
   "packages/server/src/services/DecisionChecks.test.ts",
+  "packages/server/src/services/EnergyPoller.test.ts",
+  "packages/server/src/services/EnergyPoller.ts",
   "packages/server/src/services/ForecastCache.test.ts",
   "packages/server/src/services/ForecastCache.ts",
   "packages/server/src/services/NotificationListener.test.ts",

@@ -6,6 +6,8 @@ import type { Logger } from "../lib/Logger.ts";
 import type { DecisionReason } from "@chargeha/shared/engine";
 
 const DEFAULT_ENERGY_ERROR_THRESHOLD = 6;
+const VEHICLE_ERROR_COOLDOWN_MS = 15 * 60_000;
+const MAX_ERROR_COOLDOWN_KEYS = 64;
 
 /** Single listener: subscribes to all event-bus signals that should produce
  *  user-facing notifications and forwards them to NotificationService. */
@@ -15,6 +17,7 @@ export class NotificationListener {
   private energyLastSuccessAt: Date | null = null;
   private batteryTargetReached = false;
   private lastBatterySoc: number | null = null;
+  private readonly lastVehicleErrorNotified = new Map<string, number>();
 
   constructor(
     eventEmitter: TypedEventEmitter,
@@ -22,6 +25,7 @@ export class NotificationListener {
     private readonly db: AppDatabase,
     private readonly scheduleService: ScheduleService,
     private readonly logger: Logger,
+    private readonly now: () => number = () => Date.now(),
   ) {
     eventEmitter.subscribe(
       "vehicle_plug_changed",
@@ -112,7 +116,13 @@ export class NotificationListener {
   }
 
   private onVehicleError(data: EventMap["vehicle_error"]): void {
-    if (!data.error) return;
+    if (!data.error) {
+      const prefix = `${data.vehicleId}:`;
+      for (const key of this.lastVehicleErrorNotified.keys()) {
+        if (key.startsWith(prefix)) this.lastVehicleErrorNotified.delete(key);
+      }
+      return;
+    }
     const opts = vehicleOpts(data);
 
     if (isSleepError(data.error)) {
@@ -127,6 +137,30 @@ export class NotificationListener {
       );
       return;
     }
+
+    const dedupKey = `${data.vehicleId}:${data.source}:${data.error}`;
+    const nowMs = this.now();
+    const lastNotifiedAt = this.lastVehicleErrorNotified.get(dedupKey);
+    if (
+      lastNotifiedAt !== undefined &&
+      nowMs >= lastNotifiedAt &&
+      nowMs - lastNotifiedAt < VEHICLE_ERROR_COOLDOWN_MS
+    ) {
+      this.logger.debug(
+        `${data.vehicleName} duplicate ${data.source} error suppressed during cooldown: ${data.error}`,
+      );
+      return;
+    }
+    if (
+      lastNotifiedAt === undefined &&
+      this.lastVehicleErrorNotified.size >= MAX_ERROR_COOLDOWN_KEYS
+    ) {
+      const oldestKey = this.lastVehicleErrorNotified.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.lastVehicleErrorNotified.delete(oldestKey);
+      }
+    }
+    this.lastVehicleErrorNotified.set(dedupKey, nowMs);
 
     if (data.source === "fetch") {
       this.logger.warn(
@@ -282,15 +316,14 @@ export class NotificationListener {
 
     if (crossedTarget && !this.batteryTargetReached) {
       this.batteryTargetReached = true;
+      const roundedSoc = Math.round(soc);
       this.logger.info(
-        `Home battery reached ${soc}% (target ${limit}%) — sending notification`,
+        `Home battery reached ${roundedSoc}% (target ${limit}%) — sending notification`,
       );
       this.notificationService.notify(
         "battery_target_reached",
         "Home Battery Ready",
-        `Home battery reached ${
-          Math.round(soc)
-        }%. Priority target ${limit}% is satisfied.`,
+        `Home battery reached ${roundedSoc}%. Priority target ${limit}% is satisfied.`,
       );
     }
 

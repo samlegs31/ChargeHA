@@ -138,6 +138,33 @@ describe("NotificationListener", () => {
       });
       expect(notificationService.notifications).toHaveLength(0);
     });
+
+    it("deduplicates identical vehicle errors within cooldown and resets when cleared", () => {
+      eventEmitter.emit("vehicle_error", {
+        ...VEH,
+        error: "Could not reach Tesla Fleet API",
+        source: "fetch",
+      });
+      eventEmitter.emit("vehicle_error", {
+        ...VEH,
+        error: "Could not reach Tesla Fleet API",
+        source: "fetch",
+      });
+      expect(notificationService.notifications).toHaveLength(1);
+
+      // Clearing the error resets cooldown so a subsequent outage alerts immediately
+      eventEmitter.emit("vehicle_error", {
+        ...VEH,
+        error: null,
+        source: "fetch",
+      });
+      eventEmitter.emit("vehicle_error", {
+        ...VEH,
+        error: "Could not reach Tesla Fleet API",
+        source: "fetch",
+      });
+      expect(notificationService.notifications).toHaveLength(2);
+    });
   });
 
   describe("controller charge events", () => {

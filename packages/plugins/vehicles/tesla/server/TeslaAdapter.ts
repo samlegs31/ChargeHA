@@ -44,6 +44,12 @@ const MILES_TO_KM = 1.609344;
 // probes for up to 90s so a slow deep-sleep wake is not treated as a failure.
 const WAKE_POLL_INTERVAL_MS = 10000;
 const WAKE_TIMEOUT_MS = 90000;
+// Free /vehicles online-check log heartbeat: persist unchanged 200 OK probes
+// at most once every 15 minutes (state transitions and errors always log).
+const ONLINE_CHECK_LOG_HEARTBEAT_MS = 15 * 60_000;
+const ONLINE_CHECK_TIMEOUT_MS = 15_000;
+const ONLINE_CHECK_RETRY_DELAY_MS = 1_000;
+const DEFAULT_REQUEST_TIMEOUT_MS = 35_000;
 
 /** Tesla Fleet API charge_state fields used by this adapter. */
 interface TeslaChargeState {
@@ -133,6 +139,7 @@ export class TeslaAdapter implements VehicleAdapter {
   private proxyUrl: string;
   private logger: Logger;
   private dbLog: PluginDbLogger;
+  private lastOnlineCheckLog: { stateKey: string; atMs: number } | null = null;
 
   constructor(
     vin: string,
@@ -253,6 +260,12 @@ export class TeslaAdapter implements VehicleAdapter {
     ) {
       this.logger.info(`charge_start no-op: ${reason}`);
       return true;
+    }
+    if (!ok && reason && /\bno_power\b/i.test(reason)) {
+      throw new TeslaApiError(
+        `Vehicle cannot execute charge_start: ${reason}`,
+        409,
+      );
     }
     return ok;
   }
@@ -410,15 +423,30 @@ export class TeslaAdapter implements VehicleAdapter {
     }
   }
 
-  /** Compact bulky /vehicle_data responses before writing to SQLite plugin_logs,
-   *  retaining charging, GPS/shift, and vehicle_config diagnostics (~95% smaller). */
+  /** Compact bulky /vehicle_data and /vehicles responses before writing to
+   *  SQLite plugin_logs, retaining charging, GPS/shift, vehicle_config and
+   *  online-state diagnostics (~92-95% smaller). */
   private summarizeLogResponse(
     endpoint: string,
     ok: boolean,
     responseBody: unknown,
   ): unknown {
-    if (!ok || !endpoint.includes("/vehicle_data")) return responseBody;
-    if (!responseBody || typeof responseBody !== "object") return responseBody;
+    if (!ok || !responseBody || typeof responseBody !== "object") {
+      return responseBody;
+    }
+    if (endpoint === "/api/1/vehicles") {
+      const outer = responseBody as { response?: unknown };
+      if (!Array.isArray(outer.response)) return responseBody;
+      return {
+        response: outer.response.map((item) => {
+          const rec = item && typeof item === "object"
+            ? item as Record<string, unknown>
+            : {};
+          return { vin: rec.vin, state: rec.state };
+        }),
+      };
+    }
+    if (!endpoint.includes("/vehicle_data")) return responseBody;
     const outer = responseBody as { response?: Record<string, unknown> };
     const inner = outer.response;
     if (!inner || typeof inner !== "object") return responseBody;
@@ -566,16 +594,37 @@ export class TeslaAdapter implements VehicleAdapter {
     const query = parsedUrl.search ? parsedUrl.search.slice(1) : undefined;
     const start = Date.now();
 
-    try {
-      const response = await fetch(url, {
+    const isOnlineProbe = endpoint === "/api/1/vehicles" && method === "GET";
+    const timeoutMs = isOnlineProbe
+      ? ONLINE_CHECK_TIMEOUT_MS
+      : DEFAULT_REQUEST_TIMEOUT_MS;
+
+    const executeFetch = () =>
+      fetch(url, {
         method,
         headers: {
           Authorization: `Bearer ${token}`,
           ...(body && { "Content-Type": "application/json" }),
         },
         body: body ? JSON.stringify(body) : undefined,
-        signal: AbortSignal.timeout(35000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
+
+    try {
+      let response: Response;
+      try {
+        response = await executeFetch();
+      } catch (firstError) {
+        if (isOnlineProbe && isTimeoutError(firstError)) {
+          this.logger.info(
+            `GET ${endpoint} timed out after ${timeoutMs}ms, retrying once`,
+          );
+          await sleep(ONLINE_CHECK_RETRY_DELAY_MS);
+          response = await executeFetch();
+        } else {
+          throw firstError;
+        }
+      }
 
       const durationMs = Date.now() - start;
       const responseBody = await response.clone().json()
@@ -585,30 +634,42 @@ export class TeslaAdapter implements VehicleAdapter {
         });
 
       const cost = TeslaAdapter.endpointCost(endpoint);
-      const payload = {
-        method,
+      const summarizedResponse = this.summarizeLogResponse(
         endpoint,
-        query,
-        status: response.status,
-        durationMs,
-        cost,
-        vin: this.vin,
-        request: body,
-        response: this.summarizeLogResponse(
+        response.ok,
+        responseBody,
+      );
+      const shouldSkipOnlineCheckLog = response.ok &&
+        isOnlineProbe &&
+        cost === 0 &&
+        ctx.origin.endsWith(":online-check") &&
+        this.isRedundantOnlineCheckLog(summarizedResponse);
+
+      if (!shouldSkipOnlineCheckLog) {
+        const payload = {
+          method,
           endpoint,
-          response.ok,
-          responseBody,
-        ),
-      };
-      const logOpts = { payload, origin: ctx.origin, traceId: ctx.traceId };
-      if (response.ok) {
-        this.dbLog.info(`${method} ${endpoint}`, logOpts);
-      } else {
-        this.dbLog.warn(`${method} ${endpoint}`, logOpts);
+          query,
+          status: response.status,
+          durationMs,
+          cost,
+          vin: this.vin,
+          request: body,
+          response: summarizedResponse,
+        };
+        const logOpts = { payload, origin: ctx.origin, traceId: ctx.traceId };
+        if (response.ok) {
+          this.dbLog.info(`${method} ${endpoint}`, logOpts);
+        } else {
+          this.dbLog.warn(`${method} ${endpoint}`, logOpts);
+        }
       }
 
       return response;
     } catch (error) {
+      if (isOnlineProbe) {
+        this.lastOnlineCheckLog = null;
+      }
       const durationMs = Date.now() - start;
       const errorMessage = error instanceof Error
         ? error.message
@@ -642,4 +703,25 @@ export class TeslaAdapter implements VehicleAdapter {
       );
     }
   }
+
+  private isRedundantOnlineCheckLog(summarizedResponse: unknown): boolean {
+    const nowMs = Date.now();
+    const stateKey = JSON.stringify(summarizedResponse ?? null);
+    const prev = this.lastOnlineCheckLog;
+    if (
+      prev &&
+      prev.stateKey === stateKey &&
+      nowMs - prev.atMs < ONLINE_CHECK_LOG_HEARTBEAT_MS &&
+      nowMs >= prev.atMs
+    ) {
+      return true;
+    }
+    this.lastOnlineCheckLog = { stateKey, atMs: nowMs };
+    return false;
+  }
+}
+
+function isTimeoutError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return error.name === "TimeoutError" || error.name === "AbortError";
 }
