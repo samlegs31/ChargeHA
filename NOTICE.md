@@ -22,9 +22,11 @@ E.V. Solar-specific work includes, among other changes:
 - home-battery-aware charging and battery protection rules;
 - scheduled / off-peak charging behaviour;
 - charging history and energy attribution features;
-- solar charging forecasts and forecast-related calibration work;
+- solar charging forecasts (Météo-France and DWD ICON) with local habit learning;
 - Fronius-related integrations and configuration;
-- deployment, security and recovery improvements.
+- real-time Tesla Fleet Telemetry ingestion and cost-aware API circuit breakers;
+- local LAN DoorBird gate automation with speed-adaptive arrival anticipation;
+- Raspberry Pi ARM64 deployment, SD-card longevity, observability and recovery improvements.
 
 This list is descriptive and is not intended to replace the Git history as the
 authoritative record of individual changes.
@@ -44,8 +46,8 @@ AGPL-3.0.
 ## Third-party names
 
 E.V. Solar is an independent open-source project. It is not affiliated with or
-endorsed by Tesla, Fronius, Open-Meteo, Météo-France, ChargeHQ or the ChargeHA
-project.
+endorsed by Tesla, Fronius, BYD, DoorBird, Open-Meteo, Météo-France, DWD,
+ChargeHQ or the ChargeHA project.
 
 Third-party product and company names may be trademarks of their respective
 owners.

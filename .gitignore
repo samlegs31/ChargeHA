@@ -9,6 +9,7 @@
 encryption_key
 private-backups/
 backups/
+backups-offsite/
 data/
 secrets/
 node_modules/
