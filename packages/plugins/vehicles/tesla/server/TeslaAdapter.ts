@@ -245,9 +245,13 @@ export class TeslaAdapter implements VehicleAdapter {
       undefined,
       ctx,
     );
-    // is_charging = vehicle is already charging; treat as no-op success.
-    if (!ok && reason?.includes("is_charging")) {
-      this.logger.info("charge_start no-op: vehicle already charging");
+    // is_charging / requested = vehicle is already charging or start is already
+    // in progress; treat as no-op success to avoid false alerts & backoff.
+    if (
+      !ok &&
+      (reason?.includes("is_charging") || reason?.includes("requested"))
+    ) {
+      this.logger.info(`charge_start no-op: ${reason}`);
       return true;
     }
     return ok;

@@ -1,8 +1,14 @@
 import { beforeEach, describe, it } from "@std/testing/bdd";
 import { expect } from "@std/expect";
+import { FakeTime } from "@std/testing/time";
 import { Hono } from "hono";
-import { hstsMiddleware, isHttps } from "./auth.ts";
+import { createAuthMiddleware, hstsMiddleware, isHttps } from "./auth.ts";
 import { makeSession, setupAuthApp } from "../test-helpers/authHarness.ts";
+import { throwingMock } from "../test-helpers/throwingMock.ts";
+import type { AuthService } from "../services/AuthService.ts";
+import type { ConfigService } from "../services/ConfigService.ts";
+import type { InternalConfig } from "@chargeha/shared/configSections";
+import type { Logger } from "../lib/Logger.ts";
 
 // ── isHttps ─────────────────────────────────────────────────────────────────
 
@@ -313,6 +319,55 @@ describe("createAuthMiddleware()", () => {
         headers: { Cookie: "other=val; session_id=sess-multi; another=val2" },
       });
       expect(res.status).toBe(200);
+    });
+
+    it("rate-limits duplicate Auth rejected warn logs per client/path while still returning 401", async () => {
+      using time = new FakeTime(Date.parse("2026-12-15T12:00:00.000Z"));
+      const warnings: string[] = [];
+      const app = new Hono();
+      app.use(
+        "*",
+        createAuthMiddleware({
+          authService: throwingMock<AuthService>("AuthService", {
+            validateSession: () => Promise.resolve(null),
+          }),
+          configService: throwingMock<ConfigService>("ConfigService", {
+            getInternal: () =>
+              Promise.resolve(
+                { authMode: "local" } as unknown as InternalConfig,
+              ),
+          }),
+          logger: throwingMock<Logger>("Logger", {
+            warn: (msg: string) => warnings.push(msg),
+            info: () => {},
+            debug: () => {},
+            error: () => {},
+          }),
+        }),
+      );
+      app.get("/trpc/stats.get", (c) => c.json({ ok: true }));
+
+      // Burst of 5 unauthenticated polling requests from same client IP
+      for (let i = 0; i < 5; i++) {
+        const res = await app.request("/trpc/stats.get", {
+          headers: { "X-Evsolar-Remote-Ip": "192.168.1.42" },
+        });
+        expect(res.status).toBe(401);
+        time.tick(1_000);
+      }
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toBe("Auth rejected: GET /trpc/stats.get");
+
+      // After 60s window elapses, next rejection logs again with suppressed count
+      time.tick(60_000);
+      const resAfter = await app.request("/trpc/stats.get", {
+        headers: { "X-Evsolar-Remote-Ip": "192.168.1.42" },
+      });
+      expect(resAfter.status).toBe(401);
+      expect(warnings).toHaveLength(2);
+      expect(warnings[1]).toBe(
+        "Auth rejected: GET /trpc/stats.get (+4 suppressed in last 60s)",
+      );
     });
   });
 

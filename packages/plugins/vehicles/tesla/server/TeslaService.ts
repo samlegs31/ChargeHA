@@ -463,7 +463,22 @@ export class TeslaService {
           : 0;
 
         const hasAllFields = existingFields !== null &&
-          Object.keys(spec.fields).every((field) => field in existingFields);
+          Object.entries(spec.fields).every(([field, want]) => {
+            const cur = existingFields[field] as
+              | Record<string, unknown>
+              | undefined;
+            if (!cur || typeof cur !== "object") return false;
+            if (Number(cur.interval_seconds) !== want.interval_seconds) {
+              return false;
+            }
+            if (
+              want.minimum_delta !== undefined &&
+              Number(cur.minimum_delta) !== want.minimum_delta
+            ) {
+              return false;
+            }
+            return true;
+          });
         const alreadyConfigured = existingCfg !== null &&
           existingCfg.hostname === spec.hostname &&
           Number(existingCfg.port) === spec.port &&

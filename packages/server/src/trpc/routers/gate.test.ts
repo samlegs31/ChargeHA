@@ -23,6 +23,7 @@ describe("gateRouter tRPC procedures", () => {
             cooldownSeconds: 90,
             cooldownRemainingSeconds: 0,
             lastTrigger: null,
+            recentTriggers: [],
             vehicles: [],
           }),
         setEnabled: (enabled: boolean) => {
@@ -34,6 +35,7 @@ describe("gateRouter tRPC procedures", () => {
             cooldownSeconds: 90,
             cooldownRemainingSeconds: 0,
             lastTrigger: null,
+            recentTriggers: [],
             vehicles: [],
           });
         },

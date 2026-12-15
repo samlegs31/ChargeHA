@@ -34,6 +34,7 @@ describe("TeslaService", () => {
     overrides: Partial<TeslaTokenManager> = {},
   ): TeslaTokenManager {
     return {
+      isAuthenticated: () => Promise.resolve(true),
       getAccessToken: () => Promise.resolve("mock-token"),
       getFleetApiBaseUrl: () =>
         Promise.resolve("https://fleet-api.prd.na.vn.cloud.tesla.com"),
@@ -570,6 +571,88 @@ describe("TeslaService", () => {
       const result = await service.checkKeyPairing();
       expect(result.paired).toBe(null);
       expect(result.error).toBe("Could not read vehicle data after waking");
+    });
+  });
+
+  // ── syncFleetTelemetry ──────────────────────────────────────────────────────
+
+  describe("TeslaService.syncFleetTelemetry", () => {
+    it("re-pushes config when a field interval_seconds changes and skips when matching", async () => {
+      const postedBodies: string[] = [];
+      let currentLocationInterval = 2;
+
+      const io = mockIo((url, init) => {
+        if (
+          url.includes("/fleet_telemetry_config") &&
+          (!init?.method || init.method === "GET")
+        ) {
+          return new Response(
+            JSON.stringify({
+              response: {
+                key_paired: true,
+                synced: true,
+                limit_reached: false,
+                config: {
+                  hostname: "chargeha.example.ts.net",
+                  port: 8443,
+                  exp: Math.floor(Date.now() / 1000) + 200 * 86400,
+                  fields: {
+                    Gear: { interval_seconds: 1 },
+                    Location: { interval_seconds: currentLocationInterval },
+                    VehicleSpeed: { interval_seconds: 1, minimum_delta: 0.5 },
+                  },
+                },
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        if (
+          url.includes("/fleet_telemetry_config") && init?.method === "POST"
+        ) {
+          postedBodies.push(String(init.body));
+          currentLocationInterval = 1;
+          return new Response(JSON.stringify({ response: {} }), {
+            status: 200,
+          });
+        }
+        return new Response("", { status: 404 });
+      }, "success");
+
+      const service = makeService({
+        deps: {
+          getVehicleRows: () => Promise.resolve([VEHICLE_ROW]),
+          getConfig: (key: string) =>
+            Promise.resolve(
+              key === "proxy_url" ? "https://localhost:4443" : null,
+            ),
+        },
+        io,
+      });
+
+      const spec = {
+        hostname: "chargeha.example.ts.net",
+        port: 8443,
+        ca: "-----BEGIN CERTIFICATE-----\nFAKE\n-----END CERTIFICATE-----",
+        exp: Math.floor(Date.now() / 1000) + 240 * 86400,
+        fields: {
+          Gear: { interval_seconds: 1 },
+          Location: { interval_seconds: 1 },
+          VehicleSpeed: { interval_seconds: 1, minimum_delta: 0.5 },
+        },
+      };
+
+      // 1st sync: Location interval differs (2 vs 1) -> pushes updated config
+      const first = await service.syncFleetTelemetry(spec);
+      expect(first[0].configured).toBe(true);
+      expect(postedBodies).toHaveLength(1);
+      expect(postedBodies[0]).toContain('"interval_seconds":1');
+
+      // 2nd sync: interval now matches -> skips POST
+      const second = await service.syncFleetTelemetry(spec);
+      expect(second[0].configured).toBe(true);
+      expect(second[0].synced).toBe(true);
+      expect(postedBodies).toHaveLength(1);
     });
   });
 });

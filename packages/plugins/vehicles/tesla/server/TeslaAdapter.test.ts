@@ -250,6 +250,24 @@ describe("TeslaAdapter", () => {
       expect(req.method).toBe("POST");
     });
 
+    it("startCharging treats 'requested' rejection as already starting (no-op success)", async () => {
+      responseOverrides.set(
+        `/api/1/vehicles/${VIN}/command/charge_start`,
+        {
+          status: 200,
+          body: {
+            response: {
+              result: false,
+              reason: "car could not execute command: requested",
+            },
+          },
+        },
+      );
+
+      const result = await adapter.startCharging(c("test:start-requested"));
+      expect(result).toBe(true);
+    });
+
     it("stopCharging sends POST to charge_stop", async () => {
       const result = await adapter.stopCharging(c("test:stop"));
       expect(result).toBe(true);

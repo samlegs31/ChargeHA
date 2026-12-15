@@ -105,6 +105,8 @@
   "packages/server/src/services/StatsService.ts",
   "packages/server/src/services/TunnelManager.ts",
   "packages/server/src/services/TypedEventEmitter.ts",
+  "packages/server/src/services/VehicleFetchLogger.test.ts",
+  "packages/server/src/services/VehicleFetchLogger.ts",
   "packages/server/src/services/VehicleManager.test.ts",
   "packages/server/src/services/VehicleManager.ts",
   "packages/server/src/services/VehicleService.ts",

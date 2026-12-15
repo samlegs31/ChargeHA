@@ -46,6 +46,8 @@ const STATIC_EXTENSIONS = [
 ] as const;
 
 const LOOPBACK_PROXY_IPS = new Set(["127.0.0.1", "::1"]);
+const AUTH_REJECT_LOG_WINDOW_MS = 60_000;
+const AUTH_REJECT_LOG_MAX_KEYS = 256;
 
 function isTrustedProxyRequest(req: Request): boolean {
   const remoteIp = req.headers.get("x-evsolar-remote-ip");
@@ -157,6 +159,30 @@ export function createAuthMiddleware(
   deps: AuthMiddlewareDeps,
 ): MiddlewareHandler {
   const { authService, configService, logger } = deps;
+  const rejectedLogState = new Map<
+    string,
+    { lastLoggedAtMs: number; suppressed: number }
+  >();
+
+  const logAuthRejected = (remoteIp: string, method: string, path: string) => {
+    const key = `${remoteIp}|${method}|${path}`;
+    const nowMs = Date.now();
+    const prev = rejectedLogState.get(key);
+    if (prev && nowMs - prev.lastLoggedAtMs < AUTH_REJECT_LOG_WINDOW_MS) {
+      prev.suppressed++;
+      return;
+    }
+    const suppressed = prev?.suppressed ?? 0;
+    if (!prev && rejectedLogState.size >= AUTH_REJECT_LOG_MAX_KEYS) {
+      const oldestKey = rejectedLogState.keys().next().value;
+      if (oldestKey !== undefined) rejectedLogState.delete(oldestKey);
+    }
+    rejectedLogState.set(key, { lastLoggedAtMs: nowMs, suppressed: 0 });
+    const suffix = suppressed > 0
+      ? ` (+${suppressed} suppressed in last 60s)`
+      : "";
+    logger.warn(`Auth rejected: ${method} ${path}${suffix}`);
+  };
 
   return async function authMiddleware(c, next) {
     // 1. Check auth_mode
@@ -198,7 +224,8 @@ export function createAuthMiddleware(
 
     // 5. No valid session. Browser navigations (document requests) are sent
     //    to the login page; data requests get a JSON 401.
-    logger.warn(`Auth rejected: ${method} ${path}`);
+    const remoteIp = c.req.raw.headers.get("x-evsolar-remote-ip") ?? "unknown";
+    logAuthRejected(remoteIp, method, path);
     const acceptsHtml = c.req.header("Accept")?.includes("text/html") ?? false;
     if (method === "GET" && acceptsHtml) {
       return c.redirect("/login", 302);

@@ -29,6 +29,9 @@ export interface GateTriggerEvent {
   vehicleName: string;
   reason: GateTriggerReason;
   dryRun: boolean;
+  distanceM?: number | null;
+  speedKmh?: number | null;
+  durationMs?: number | null;
 }
 
 export interface VehicleGateRuntime {
@@ -38,6 +41,7 @@ export interface VehicleGateRuntime {
   latitude: number | null;
   longitude: number | null;
   distanceM: number | null;
+  lastApproachDeltaM: number | null;
   speedKmh: number | null;
   speedUpdatedAtMs: number | null;
   locationInitialized: boolean;
@@ -51,6 +55,7 @@ interface PersistedGateStateV1 {
   enabled: boolean;
   lastTriggeredAtMs: number | null;
   lastTrigger: GateTriggerEvent | null;
+  recentTriggers?: GateTriggerEvent[];
   vehicles: Record<
     string,
     {
@@ -86,6 +91,7 @@ export interface GateStatusView {
   cooldownSeconds: number;
   cooldownRemainingSeconds: number;
   lastTrigger: GateTriggerEvent | null;
+  recentTriggers: GateTriggerEvent[];
   vehicles: GateVehicleStatusView[];
 }
 
@@ -101,6 +107,8 @@ export interface GateAutomationOptions {
   dryRun?: boolean;
   homeRadiusM?: number;
   arriveRadiusM?: number;
+  arriveAnticipationSeconds?: number;
+  arriveMaxRadiusM?: number;
   awayRadiusM?: number;
   arriveMinSpeedKmh?: number;
   cooldownSeconds?: number;
@@ -123,6 +131,9 @@ const PERSISTED_STATE_KEY = "runtime.gate_state_v1";
 const ABORTED_DEPARTURE_PARK_MS = 120_000;
 const TELEMETRY_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const VEHICLE_CACHE_TTL_MS = 30_000;
+const MAX_RECENT_TRIGGERS = 20;
+const APPROACH_MIN_DECREASE_M = 2;
+const SPEED_ANTICIPATION_FRESH_MS = 15_000;
 
 function parsePositiveNumber(
   raw: string | undefined,
@@ -157,6 +168,8 @@ export class GateAutomationService {
   private readonly dryRun: boolean;
   private readonly homeRadiusM: number;
   private readonly arriveRadiusM: number;
+  private readonly arriveAnticipationSeconds: number;
+  private readonly arriveMaxRadiusM: number;
   private readonly awayRadiusM: number;
   private readonly arriveMinSpeedKmh: number;
   private readonly cooldownMs: number;
@@ -168,6 +181,7 @@ export class GateAutomationService {
   private enabled = true;
   private lastTriggeredAtMs: number | null = null;
   private lastTrigger: GateTriggerEvent | null = null;
+  private recentTriggers: GateTriggerEvent[] = [];
   private readonly vehicles = new Map<string, VehicleGateRuntime>();
   private readonly telemetrySyncByVin = new Map<
     string,
@@ -199,6 +213,21 @@ export class GateAutomationService {
       parsePositiveNumber(Deno.env.get("GATE_ARRIVE_RADIUS_M"), 70);
     this.awayRadiusM = options.awayRadiusM ??
       parsePositiveNumber(Deno.env.get("GATE_AWAY_RADIUS_M"), 250);
+    this.arriveAnticipationSeconds = options.arriveAnticipationSeconds ??
+      parsePositiveNumber(
+        Deno.env.get("GATE_ARRIVE_ANTICIPATION_SECONDS"),
+        12,
+      );
+    const configuredMaxArrive = options.arriveMaxRadiusM ??
+      parsePositiveNumber(Deno.env.get("GATE_ARRIVE_MAX_RADIUS_M"), 165);
+    // Keep at least a 30 m hysteresis safety band below awayRadiusM.
+    this.arriveMaxRadiusM = Math.max(
+      this.arriveRadiusM,
+      Math.min(
+        configuredMaxArrive,
+        Math.max(this.arriveRadiusM, this.awayRadiusM - 30),
+      ),
+    );
     this.arriveMinSpeedKmh = options.arriveMinSpeedKmh ??
       parsePositiveNumber(Deno.env.get("GATE_ARRIVE_MIN_SPEED_KMH"), 3);
     const cooldownSec = options.cooldownSeconds ??
@@ -278,7 +307,7 @@ export class GateAutomationService {
     }, TELEMETRY_SYNC_INTERVAL_MS);
 
     this.logger.info(
-      `Gate automation initialized (enabled=${this.enabled}, dryRun=${this.dryRun}, home=${this.homeRadiusM}m, arrive=${this.arriveRadiusM}m, away=${this.awayRadiusM}m, cooldown=${
+      `Gate automation initialized (enabled=${this.enabled}, dryRun=${this.dryRun}, home=${this.homeRadiusM}m, arrive=${this.arriveRadiusM}..${this.arriveMaxRadiusM}m@${this.arriveAnticipationSeconds}s, away=${this.awayRadiusM}m, cooldown=${
         Math.round(this.cooldownMs / 1000)
       }s)`,
     );
@@ -328,6 +357,18 @@ export class GateAutomationService {
         if (parsed.lastTrigger && typeof parsed.lastTrigger === "object") {
           this.lastTrigger = parsed.lastTrigger;
         }
+        if (Array.isArray(parsed.recentTriggers)) {
+          this.recentTriggers = parsed.recentTriggers
+            .filter((item): item is GateTriggerEvent =>
+              Boolean(
+                item && typeof item === "object" &&
+                  typeof item.timestamp === "string",
+              )
+            )
+            .slice(0, MAX_RECENT_TRIGGERS);
+        } else if (this.lastTrigger) {
+          this.recentTriggers = [this.lastTrigger];
+        }
         if (parsed.vehicles && typeof parsed.vehicles === "object") {
           for (const [vin, saved] of Object.entries(parsed.vehicles)) {
             if (!saved || typeof saved !== "object") continue;
@@ -357,6 +398,7 @@ export class GateAutomationService {
               latitude: lat,
               longitude: lon,
               distanceM: dist,
+              lastApproachDeltaM: null,
               speedKmh: null,
               speedUpdatedAtMs: null,
               locationInitialized: Boolean(saved.locationInitialized) ||
@@ -408,6 +450,7 @@ export class GateAutomationService {
           latitude: historical.latitude,
           longitude: historical.longitude,
           distanceM: dist,
+          lastApproachDeltaM: null,
           speedKmh: null,
           speedUpdatedAtMs: null,
           locationInitialized: dist !== null,
@@ -425,6 +468,7 @@ export class GateAutomationService {
           latitude: null,
           longitude: null,
           distanceM: null,
+          lastApproachDeltaM: null,
           speedKmh: null,
           speedUpdatedAtMs: null,
           locationInitialized: false,
@@ -440,6 +484,7 @@ export class GateAutomationService {
           latitude: null,
           longitude: null,
           distanceM: null,
+          lastApproachDeltaM: null,
           speedKmh: null,
           speedUpdatedAtMs: null,
           locationInitialized: false,
@@ -579,6 +624,7 @@ export class GateAutomationService {
         latitude: null,
         longitude: null,
         distanceM: null,
+        lastApproachDeltaM: null,
         speedKmh: null,
         speedUpdatedAtMs: null,
         locationInitialized: false,
@@ -698,6 +744,7 @@ export class GateAutomationService {
         return;
       }
 
+      const prevDist = v.distanceM;
       const dist = haversineMetres(
         zones.gate.lat,
         zones.gate.lng,
@@ -705,6 +752,9 @@ export class GateAutomationService {
         signal.longitude,
       );
       v.distanceM = Math.round(dist * 10) / 10;
+      v.lastApproachDeltaM = prevDist !== null
+        ? Math.round((prevDist - v.distanceM) * 10) / 10
+        : null;
 
       // First-ever GPS fix for an unseeded vehicle: snap state silently without triggering
       if (!v.locationInitialized) {
@@ -730,16 +780,21 @@ export class GateAutomationService {
         return;
       }
 
-      // Arrival trigger: AWAY -> ARRIVING when entering arriveRadiusM (default 70m) while moving
-      if (v.state === "AWAY" && dist <= this.arriveRadiusM) {
-        if (this.isVehicleMoving(v, nowMs)) {
+      // Arrival trigger: AWAY -> ARRIVING with speed-adaptive ETA anticipation & approach check
+      const effectiveArriveM = this.getEffectiveArriveRadiusM(v, nowMs);
+      if (v.state === "AWAY" && dist <= effectiveArriveM) {
+        if (
+          this.isVehicleMoving(v, nowMs) &&
+          this.isApproachingGate(prevDist, dist, effectiveArriveM)
+        ) {
           const name = await this.resolveVehicleName(signal.vin);
+          const etaLabel = this.formatArrivalEta(dist, v.speedKmh);
           this.logger.info(
             `${name}: AWAY -> ARRIVING (${
               Math.round(dist)
-            } m <= ${this.arriveRadiusM} m, gear=${v.gear ?? "?"}, speed=${
-              v.speedKmh ?? 0
-            } km/h)`,
+            } m <= ${effectiveArriveM} m${etaLabel}, gear=${
+              v.gear ?? "?"
+            }, speed=${v.speedKmh ?? 0} km/h)`,
           );
           v.state = "ARRIVING";
           if (this.enabled) {
@@ -748,6 +803,8 @@ export class GateAutomationService {
               vehicleName: name,
               reason: "arrival",
               nowMs,
+              distanceM: Math.round(dist),
+              speedKmh: v.speedKmh,
             });
           }
           await this.persistState();
@@ -809,6 +866,7 @@ export class GateAutomationService {
       if (newGear === "P") {
         v.speedKmh = 0;
         v.speedUpdatedAtMs = nowMs;
+        v.lastApproachDeltaM = null;
         const zones = await this.resolveGeoZones();
         const depDist = this.departureZoneDistanceM(v, zones);
 
@@ -884,6 +942,8 @@ export class GateAutomationService {
               vehicleName: name,
               reason: "departure",
               nowMs,
+              distanceM: Math.round(depDist),
+              speedKmh: v.speedKmh,
             });
           }
           await this.persistState();
@@ -910,6 +970,8 @@ export class GateAutomationService {
               vehicleName: name,
               reason: "arrival",
               nowMs,
+              distanceM: Math.round(v.distanceM),
+              speedKmh: v.speedKmh,
             });
           }
           await this.persistState();
@@ -935,19 +997,30 @@ export class GateAutomationService {
 
       v.speedKmh = signal.speedKmh;
       v.speedUpdatedAtMs = nowMs;
+      if (signal.speedKmh < this.arriveMinSpeedKmh) {
+        v.lastApproachDeltaM = null;
+      }
 
+      // Speed-only triggers stay strictly within the base arriveRadiusM; the extended
+      // speed-adaptive anticipation band (> arriveRadiusM) always waits for a fresh
+      // 1 s Location fix so a U-turn / pull-away never fires on a stale approach delta.
+      const speedApproachOk = v.distanceM !== null &&
+        v.distanceM <= this.arriveRadiusM &&
+        (v.lastApproachDeltaM === null ||
+          v.lastApproachDeltaM >= -APPROACH_MIN_DECREASE_M);
       if (
         v.state === "AWAY" &&
         v.locationInitialized &&
         v.distanceM !== null &&
-        v.distanceM <= this.arriveRadiusM &&
-        this.isVehicleMoving(v, nowMs)
+        this.isVehicleMoving(v, nowMs) &&
+        speedApproachOk
       ) {
         const name = await this.resolveVehicleName(signal.vin);
+        const etaLabel = this.formatArrivalEta(v.distanceM, signal.speedKmh);
         this.logger.info(
           `${name}: AWAY -> ARRIVING (speed=${signal.speedKmh} km/h at ${
             Math.round(v.distanceM)
-          } m)`,
+          } m <= ${this.arriveRadiusM} m${etaLabel})`,
         );
         v.state = "ARRIVING";
         if (this.enabled) {
@@ -956,11 +1029,66 @@ export class GateAutomationService {
             vehicleName: name,
             reason: "arrival",
             nowMs,
+            distanceM: Math.round(v.distanceM),
+            speedKmh: signal.speedKmh,
           });
         }
         await this.persistState();
       }
     }
+  }
+
+  /**
+   * Compute speed-adaptive arrival radius targeting ~12s anticipation
+   * (clamped between base arriveRadiusM and arriveMaxRadiusM).
+   */
+  private getEffectiveArriveRadiusM(
+    v: VehicleGateRuntime,
+    nowMs: number,
+  ): number {
+    if (
+      v.speedKmh !== null &&
+      v.speedUpdatedAtMs !== null &&
+      nowMs - v.speedUpdatedAtMs <= SPEED_ANTICIPATION_FRESH_MS &&
+      v.speedKmh > this.arriveMinSpeedKmh
+    ) {
+      const speedMs = v.speedKmh / 3.6;
+      const dynamicM = Math.round(speedMs * this.arriveAnticipationSeconds);
+      return Math.max(
+        this.arriveRadiusM,
+        Math.min(this.arriveMaxRadiusM, dynamicM),
+      );
+    }
+    return this.arriveRadiusM;
+  }
+
+  /**
+   * Confirm the vehicle is actually approaching the gate:
+   * - In the extended speed-anticipation zone (`arriveRadiusM < dist <= effectiveArriveM`),
+   *   require strict distance decrease (`prevDist - dist >= 2m`) to avoid premature triggers.
+   * - Inside the base radius (`dist <= arriveRadiusM`), allow approaching, small GPS jitter
+   *   (<= 2m), or first fix after cellular reconnect from far away (`>= awayRadiusM`).
+   */
+  private isApproachingGate(
+    prevDistM: number | null,
+    distM: number,
+    effectiveArriveM: number,
+  ): boolean {
+    if (distM > this.arriveRadiusM && distM <= effectiveArriveM) {
+      return prevDistM !== null &&
+        (prevDistM - distM) >= APPROACH_MIN_DECREASE_M;
+    }
+    if (prevDistM === null || prevDistM >= this.awayRadiusM) {
+      return true;
+    }
+    return distM <= prevDistM + APPROACH_MIN_DECREASE_M;
+  }
+
+  private formatArrivalEta(distM: number, speedKmh: number | null): string {
+    if (speedKmh === null || speedKmh <= this.arriveMinSpeedKmh) return "";
+    const etaSec = distM / (speedKmh / 3.6);
+    if (!Number.isFinite(etaSec) || etaSec <= 0 || etaSec > 120) return "";
+    return ` [ETA ${etaSec.toFixed(1)}s]`;
   }
 
   private isVehicleMoving(v: VehicleGateRuntime, nowMs: number): boolean {
@@ -1005,11 +1133,21 @@ export class GateAutomationService {
     return Math.max(0, this.cooldownMs - elapsed);
   }
 
+  private recordTriggerEvent(event: GateTriggerEvent): void {
+    this.lastTrigger = event;
+    this.recentTriggers = [event, ...this.recentTriggers].slice(
+      0,
+      MAX_RECENT_TRIGGERS,
+    );
+  }
+
   private async attemptTrigger(params: {
     vehicleId: string | null;
     vehicleName: string;
     reason: GateTriggerReason;
     nowMs: number;
+    distanceM?: number | null;
+    speedKmh?: number | null;
   }): Promise<GateOpenAttemptResult> {
     const remainingMs = this.getCooldownRemainingMs(params.nowMs);
     if (remainingMs > 0) {
@@ -1039,11 +1177,15 @@ export class GateAutomationService {
       vehicleName: params.vehicleName,
       reason: params.reason,
       dryRun: this.dryRun,
+      ...(params.distanceM !== undefined
+        ? { distanceM: params.distanceM }
+        : {}),
+      ...(params.speedKmh !== undefined ? { speedKmh: params.speedKmh } : {}),
     };
     const reasonFr = formatTriggerReasonFr(params.reason);
 
     if (this.dryRun) {
-      this.lastTrigger = event;
+      this.recordTriggerEvent(event);
       this.logger.info(
         `[DRY-RUN] Ouverture portail déclenchée par ${params.vehicleName} (${reasonFr})`,
       );
@@ -1058,7 +1200,7 @@ export class GateAutomationService {
 
     try {
       const res = await this.doorBirdClient.openDoor();
-      this.lastTrigger = event;
+      this.recordTriggerEvent({ ...event, durationMs: res.durationMs });
       this.logger.info(
         `Ouverture portail déclenchée par ${params.vehicleName} (${reasonFr}) — DoorBird RETURNCODE=1 en ${res.durationMs}ms`,
       );
@@ -1156,6 +1298,7 @@ export class GateAutomationService {
         this.getCooldownRemainingMs(nowMs) / 1000,
       ),
       lastTrigger: this.lastTrigger,
+      recentTriggers: [...this.recentTriggers],
       vehicles,
     };
   }
@@ -1205,9 +1348,9 @@ export class GateAutomationService {
       ca,
       exp,
       fields: {
-        // Gate automation (real-time departure & arrival)
+        // Gate automation (real-time departure & 1s arrival tracking)
         Gear: { interval_seconds: 1 },
-        Location: { interval_seconds: 2 },
+        Location: { interval_seconds: 1 },
         VehicleSpeed: { interval_seconds: 1, minimum_delta: 0.5 },
         // Solar charging telemetry (real-time zero-poll regulation)
         DetailedChargeState: { interval_seconds: 2 },
@@ -1256,6 +1399,7 @@ export class GateAutomationService {
       enabled: this.enabled,
       lastTriggeredAtMs: this.lastTriggeredAtMs,
       lastTrigger: this.lastTrigger,
+      recentTriggers: this.recentTriggers,
       vehicles: vehiclesRecord,
     };
     const serialized = JSON.stringify(snapshot);

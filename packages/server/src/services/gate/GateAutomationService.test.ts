@@ -34,6 +34,10 @@ function createFakeHarness(opts?: {
   historicalGpsByVin?: Record<string, { latitude: number; longitude: number }>;
   gateCoords?: { lat: number; lng: number };
   parkingCoords?: { lat: number; lng: number };
+  arriveRadiusM?: number;
+  arriveAnticipationSeconds?: number;
+  arriveMaxRadiusM?: number;
+  awayRadiusM?: number;
 }) {
   let currentTimeMs = Date.parse("2026-12-13T08:00:00.000Z");
   const pluginConfig = new Map<string, string>();
@@ -147,8 +151,10 @@ function createFakeHarness(opts?: {
       {
         dryRun: dryRunOverride ?? opts?.dryRun ?? false,
         homeRadiusM: 35,
-        arriveRadiusM: 70,
-        awayRadiusM: 250,
+        arriveRadiusM: opts?.arriveRadiusM ?? 70,
+        arriveAnticipationSeconds: opts?.arriveAnticipationSeconds ?? 12,
+        arriveMaxRadiusM: opts?.arriveMaxRadiusM ?? 165,
+        awayRadiusM: opts?.awayRadiusM ?? 250,
         arriveMinSpeedKmh: 3,
         cooldownSeconds: 90,
         gateCoordsOverride: opts?.gateCoords ?? GATE_COORDS,
@@ -760,5 +766,154 @@ describe("GateAutomationService state machine & safety invariants", () => {
       "TimeToFullCharge",
       "VehicleSpeed",
     ]);
+    expect(
+      (spec.fields.Location as { interval_seconds: number }).interval_seconds,
+    ).toBe(1);
+  });
+
+  it("10. Anticipation adaptative à la vitesse (ETA 12s, zone étendue 100..165 m avec approche stricte)", async () => {
+    const h = createFakeHarness({
+      dryRun: false,
+      arriveRadiusM: 100,
+      arriveAnticipationSeconds: 12,
+      arriveMaxRadiusM: 165,
+      awayRadiusM: 250,
+    });
+    await h.service.initFromDatabase();
+
+    // F.R.I.D.A.Y. is AWAY (> 250 m)
+    await h.service.handleSignal({
+      type: "location",
+      vin: VIN_FRIDAY,
+      ...offsetNorth(GATE_COORDS, 320),
+      receivedAtMs: h.nowMs(),
+    });
+    await h.service.handleSignal({
+      type: "gear",
+      vin: VIN_FRIDAY,
+      gear: "D",
+      raw: "ShiftStateD",
+      receivedAtMs: h.advanceSeconds(1),
+    });
+    expect((await h.service.getStatus()).vehicles[0].state).toBe("AWAY");
+
+    // Moving at 45 km/h (12.5 m/s) -> effective radius = 150 m (clamped within 100..165 m).
+    await h.service.handleSignal({
+      type: "speed",
+      vin: VIN_FRIDAY,
+      speedKmh: 45,
+      speedMph: 28,
+      receivedAtMs: h.advanceSeconds(10),
+    });
+
+    // At 180 m (> 150 m) -> still AWAY, no opening
+    await h.service.handleSignal({
+      type: "location",
+      vin: VIN_FRIDAY,
+      ...offsetNorth(GATE_COORDS, 180),
+      receivedAtMs: h.advanceSeconds(1),
+    });
+    expect(h.getDoorBirdCalls()).toBe(0);
+
+    // Approaches 180 m -> 145 m (delta = +35 m >= 2 m, <= 150 m) -> opens early!
+    await h.service.handleSignal({
+      type: "location",
+      vin: VIN_FRIDAY,
+      ...offsetNorth(GATE_COORDS, 145),
+      receivedAtMs: h.advanceSeconds(3),
+    });
+    expect(h.getDoorBirdCalls()).toBe(1);
+    const statusAfterFriday = await h.service.getStatus();
+    expect(statusAfterFriday.lastTrigger?.reason).toBe("arrival");
+    expect(statusAfterFriday.lastTrigger?.distanceM).toBeGreaterThanOrEqual(
+      140,
+    );
+    expect(statusAfterFriday.lastTrigger?.speedKmh).toBe(45);
+    expect(statusAfterFriday.vehicles[0].state).toBe("ARRIVING");
+
+    // Advance past cooldown (120s) and test receding rejection in extended zone (101..165 m) on E.D.I.T.H.
+    h.advanceSeconds(120);
+    await h.service.handleSignal({
+      type: "location",
+      vin: VIN_EDITH,
+      ...offsetNorth(GATE_COORDS, 310),
+      receivedAtMs: h.nowMs(),
+    });
+    await h.service.handleSignal({
+      type: "gear",
+      vin: VIN_EDITH,
+      gear: "D",
+      raw: "ShiftStateD",
+      receivedAtMs: h.advanceSeconds(1),
+    });
+    // Jump to 135 m while speed is 0 -> still AWAY (not moving yet)
+    await h.service.handleSignal({
+      type: "speed",
+      vin: VIN_EDITH,
+      speedKmh: 0,
+      speedMph: 0,
+      receivedAtMs: h.advanceSeconds(1),
+    });
+    await h.service.handleSignal({
+      type: "location",
+      vin: VIN_EDITH,
+      ...offsetNorth(GATE_COORDS, 135),
+      receivedAtMs: h.advanceSeconds(1),
+    });
+    expect(h.getDoorBirdCalls()).toBe(1);
+
+    // Now accelerate to 48 km/h (effective radius = 160 m) while RECEDING (135 m -> 145 m) -> MUST NOT open!
+    await h.service.handleSignal({
+      type: "speed",
+      vin: VIN_EDITH,
+      speedKmh: 48,
+      speedMph: 29.8,
+      receivedAtMs: h.advanceSeconds(1),
+    });
+    await h.service.handleSignal({
+      type: "location",
+      vin: VIN_EDITH,
+      ...offsetNorth(GATE_COORDS, 145),
+      receivedAtMs: h.advanceSeconds(1),
+    });
+    expect(h.getDoorBirdCalls()).toBe(1);
+
+    // Now actually approaching (145 m -> 132 m, delta = +13 m >= 2 m) -> opens!
+    await h.service.handleSignal({
+      type: "location",
+      vin: VIN_EDITH,
+      ...offsetNorth(GATE_COORDS, 132),
+      receivedAtMs: h.advanceSeconds(1),
+    });
+    expect(h.getDoorBirdCalls()).toBe(2);
+  });
+
+  it("11. Historique recentTriggers persisté au redémarrage et plafonné à 20 entrées", async () => {
+    const h = createFakeHarness({ dryRun: false });
+    await h.service.initFromDatabase();
+
+    // Trigger 23 manual openings spaced beyond cooldown
+    for (let i = 0; i < 23; i++) {
+      h.advanceSeconds(100);
+      await h.service.openManual();
+    }
+
+    const beforeRestart = await h.service.getStatus();
+    expect(beforeRestart.recentTriggers).toHaveLength(20);
+    expect(beforeRestart.recentTriggers[0].timestamp).toBe(
+      beforeRestart.lastTrigger?.timestamp,
+    );
+    expect(beforeRestart.recentTriggers[0].durationMs).toBeGreaterThanOrEqual(
+      0,
+    );
+
+    // Restart service from persisted SQLite JSON -> recentTriggers restored intact
+    const restarted = h.rebuildService(false);
+    await restarted.initFromDatabase();
+    const afterRestart = await restarted.getStatus();
+    expect(afterRestart.recentTriggers).toHaveLength(20);
+    expect(afterRestart.recentTriggers[0].timestamp).toBe(
+      beforeRestart.lastTrigger?.timestamp,
+    );
   });
 });

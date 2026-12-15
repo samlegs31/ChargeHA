@@ -101,4 +101,53 @@ describe("VehicleFetchLogger", () => {
 
     expect(db.inserts).toHaveLength(0);
   });
+
+  it("throttles unchanged high-frequency telemetry bursts to once per minute while logging state transitions immediately", () => {
+    let nowMs = 1_700_000_000_000;
+    const throttledEmitter = new TypedEventEmitter();
+    const throttledDb = new MockDb();
+    const throttledDbMock = throwingMock<AppDatabase>("AppDatabase", {
+      insertVehiclePollLog: (input) => throttledDb.insertVehiclePollLog(input),
+    });
+    new VehicleFetchLogger(
+      throttledDbMock,
+      throttledEmitter,
+      logger,
+      () => nowMs,
+    );
+
+    // First observation always recorded
+    throttledEmitter.emit("vehicle_update", sampleState);
+    expect(throttledDb.inserts).toHaveLength(1);
+
+    // Unchanged burst (2s, 10s, 30s, 59s) -> throttled
+    for (const deltaMs of [2_000, 8_000, 20_000, 29_000]) {
+      nowMs += deltaMs;
+      throttledEmitter.emit("vehicle_update", {
+        ...sampleState,
+        chargePowerKw: 11.1,
+        energyAddedKwh: 4.3,
+      });
+    }
+    expect(throttledDb.inserts).toHaveLength(1);
+
+    // Reaching 60s -> recorded
+    nowMs += 1_000;
+    throttledEmitter.emit("vehicle_update", sampleState);
+    expect(throttledDb.inserts).toHaveLength(2);
+
+    // State transition (chargeAmps changed 1s later) -> recorded immediately
+    nowMs += 1_000;
+    throttledEmitter.emit("vehicle_update", { ...sampleState, chargeAmps: 12 });
+    expect(throttledDb.inserts).toHaveLength(3);
+
+    // State transition (isCharging stopped 1s later) -> recorded immediately
+    nowMs += 1_000;
+    throttledEmitter.emit("vehicle_update", {
+      ...sampleState,
+      chargeAmps: 0,
+      isCharging: false,
+    });
+    expect(throttledDb.inserts).toHaveLength(4);
+  });
 });
