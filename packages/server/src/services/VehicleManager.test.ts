@@ -252,6 +252,30 @@ describe("VehicleManager", () => {
       expect(manager.hasVehicleFetchError("VIN1")).toBe(false);
     });
 
+    it("clears fetch errors when a live probe confirms an offline/asleep non-charging vehicle", async () => {
+      await manager.addVehicle(VEHICLE_ROW);
+      const mw = middlewares.get("VIN1");
+      assertExists(mw);
+      mw.nextState = {
+        ...MOCK_STATE,
+        isOnline: false,
+        isCharging: false,
+      };
+      await manager.requestState("VIN1", REQUEST_CONTEXT);
+      manager.reportVehicleError(
+        "VIN1",
+        "Test Car",
+        "Could not reach Tesla Fleet API",
+        "fetch",
+      );
+      expect(manager.hasVehicleFetchError("VIN1")).toBe(true);
+
+      // Next requestState succeeds without waking the sleeping car (same lastUpdated)
+      await manager.requestState("VIN1", REQUEST_CONTEXT);
+      expect(manager.hasVehicleFetchError("VIN1")).toBe(false);
+      expect(manager.getVehicleError("VIN1")).toBeNull();
+    });
+
     it("does not clear command errors on successful request", async () => {
       await manager.addVehicle(VEHICLE_ROW);
       manager.reportVehicleError("VIN1", "Test Car", "cmd error", "command");
@@ -956,8 +980,8 @@ describe("VehicleManager", () => {
     });
 
     it("serializes CommandPowerGuard reservations across concurrent vehicles", async () => {
-      await db.setConfig("home_latitude", "43.5131");
-      await db.setConfig("home_longitude", "1.6920");
+      await db.setConfig("home_latitude", "45.0001");
+      await db.setConfig("home_longitude", "2.0001");
       await db.setConfig("max_grid_import_kw", "7");
       await db.setConfig("grid_voltage", "230");
       await db.setConfig("three_phase_charger", "false");
@@ -987,8 +1011,8 @@ describe("VehicleManager", () => {
         chargePowerKw: 0,
         chargerVoltage: 230,
         chargerPhases: 1,
-        latitude: 43.5131,
-        longitude: 1.6920,
+        latitude: 45.0001,
+        longitude: 2.0001,
       };
       const [r1, r2] = await Promise.all([
         manager.startChargingAt("VIN1", 20, CMD_CTX, baseHome),
@@ -1008,8 +1032,8 @@ describe("VehicleManager", () => {
 
   describe("ingestTelemetryUpdate", () => {
     it("emits plug, update, and telemetry-changed events and suppresses controller wakeup for external vehicles", async () => {
-      await db.setConfig("home_latitude", "43.5131");
-      await db.setConfig("home_longitude", "1.6920");
+      await db.setConfig("home_latitude", "45.0001");
+      await db.setConfig("home_longitude", "2.0001");
       await manager.addVehicle(VEHICLE_ROW);
       const mw = middlewares.get("VIN1");
       assertExists(mw);
@@ -1019,8 +1043,8 @@ describe("VehicleManager", () => {
         ...MOCK_STATE,
         isPluggedIn: false,
         isCharging: false,
-        latitude: 43.5131,
-        longitude: 1.6920,
+        latitude: 45.0001,
+        longitude: 2.0001,
       };
       mw.nextState = liveState;
       mw.seedState(liveState);
@@ -1071,8 +1095,8 @@ describe("VehicleManager", () => {
 
   describe("cold seeding and transient no_power backoff", () => {
     it("cold-seeds home/plug/SOC state from a 4-hour-old controller log with isCharging=false", async () => {
-      await db.setConfig("home_latitude", "43.5131");
-      await db.setConfig("home_longitude", "1.6920");
+      await db.setConfig("home_latitude", "45.0001");
+      await db.setConfig("home_longitude", "2.0001");
       await db.insertControllerLogEntries([{
         vehicleId: "VIN1",
         vehicleName: "Test Car",
@@ -1086,8 +1110,8 @@ describe("VehicleManager", () => {
             chargeAmps: 16,
             chargeAmpsMax: 32,
             chargeAmpsMin: 5,
-            latitude: 43.5131,
-            longitude: 1.6920,
+            latitude: 45.0001,
+            longitude: 2.0001,
           },
         }),
         checksJson: "[]",

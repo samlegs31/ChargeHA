@@ -135,11 +135,34 @@ describe("RateLimiter", () => {
       );
     });
 
-    it("uses X-Forwarded-For only when the peer is explicitly trusted", () => {
+    it("uses X-Forwarded-For rightmost untrusted hop only when the peer is explicitly trusted", () => {
       const headers = new Headers({
         "x-forwarded-for": "10.0.0.1, 172.16.0.1",
       });
-      expect(limiter.extractIp(headers, "127.0.0.1", true)).toBe("10.0.0.1");
+      expect(limiter.extractIp(headers, "127.0.0.1", true)).toBe("172.16.0.1");
+    });
+
+    it("ignores attacker-prepended spoofed X-Forwarded-For prefixes", () => {
+      const headers = new Headers({
+        "x-forwarded-for": "9.9.9.9, 203.0.113.42",
+      });
+      expect(limiter.extractIp(headers, "127.0.0.1", true)).toBe(
+        "203.0.113.42",
+      );
+    });
+
+    it("skips chained trusted proxy hops from right to left", () => {
+      const headers = new Headers({
+        "x-forwarded-for": "9.9.9.9, 203.0.113.42, 172.18.0.1",
+      });
+      expect(
+        limiter.extractIp(
+          headers,
+          "127.0.0.1",
+          true,
+          (ip) => ip === "172.18.0.1" || ip === "127.0.0.1",
+        ),
+      ).toBe("203.0.113.42");
     });
 
     it("falls back to the trusted proxy peer when forwarded header is empty", () => {
@@ -174,6 +197,18 @@ describe("RateLimiter", () => {
       fakeTime.tick(60_001); // Just past 1 minute
       const result = limiter.check("1.2.3.4");
       expect(result.allowed).toBe(true);
+    });
+  });
+
+  describe("memory bounds", () => {
+    it("caps tracked IP records at 1024 entries under spoofed IP flood", () => {
+      for (let i = 0; i < 1_200; i++) {
+        limiter.recordFailure(`198.51.100.${i}`);
+      }
+      const mapSize = (limiter as unknown as {
+        records: Map<string, unknown>;
+      }).records.size;
+      expect(mapSize).toBeLessThanOrEqual(1_024);
     });
   });
 });

@@ -107,7 +107,7 @@ flowchart LR
 | `validation/` | Vérificateurs d'intégrité (`candidate.py`, `verify-preserved.py`), suite complète backend (`check-backend.sh`), tests Python d'intégrité (`test_*.py`), manifeste candidat (`candidate-manifest.json`) et rapports d'audit historiques. |
 | `scripts/` | Déploiement overlay sécurisé sur Raspberry Pi (`deploy-pi.py`), vérification de l'archive de base figée (`load-current-image.sh`, `verify-current.py`). |
 | `current/` | Empreintes immuables de la base de restauration d'urgence `evsolar-current-2026.10.08` (`manifest.json`, `SHA256SUMS`) et [procédure de restauration](current/RESTORE.md). |
-| `docker/` | Modèle de récupération durci (`compose.current.yml`) pour la base figée. |
+| `docker/` | Modèles durcis de récupération et de référence : `compose.current.yml` (base figée) et `compose.evsolar.example.yml` (pile complète `chargeha` + `evsolar-telemetry`). |
 | `.github/workflows/` | Pipelines de validation ARM64 et de déploiement sécurisé Raspberry Pi. |
 
 ---
@@ -142,8 +142,8 @@ Sur l'état actuel du dépôt, `bash validation/check-backend.sh` vérifie l'int
   1. **Détection** des modifications runtime (`packages/`, `drizzle/`, `entrypoint.sh`, `deno.json`, `deno.lock`). Les modifications purement documentaires n'entraînent aucun redémarrage du conteneur.
   2. **Validation ARM64 native** sur `ubuntu-24.04-arm` (Deno `2.9.7`, compilation SQLite vérifiée, `deno check --frozen` et suite complète `deno test`).
   3. **Déploiement sécurisé (`scripts/deploy-pi.py`)** sur runner auto-hébergé Linux ARM64 : construction d'une image overlay `evsolar:ci-<sha>`, snapshot de la base SQLite avec `PRAGMA integrity_check` et sauvegarde de la clé de chiffrement avant bascule, tag de retour arrière `evsolar:rollback-prev`, attente du statut `healthy`, vérification SHA-256 de tous les fichiers déployés et du hash de configuration SQLite, avec **rollback automatique complet** (conteneur + base) au moindre échec.
+- **`.github/workflows/ci.yml` (*Candidate & preserved UI integrity*)** — exécuté sur chaque `push` et Pull Request vers `main` : vérifie les empreintes candidat (`validation/candidate.py verify`), la liste d'évolutions autorisées (`validation/verify-preserved.py`), les 14 tests d'intégrité Python et la syntaxe du chargeur d'image de secours (`scripts/load-current-image.sh`).
 - **`.github/workflows/verify-candidate.yml` (*Backend candidate integrity*)** — exécuté sur les Pull Requests vers `main` et en manuel : exécute `validation/candidate.py verify`, les tests Python, `validation/check-backend.sh` sur `ubuntu-24.04-arm` et `deno audit`.
-- **Workflows historiques** : `.github/workflows/ci.yml` reste dédié à la vérification de la référence figée `evsolar-current-2026.10.08` (`scripts/verify-current.py`) ; les anciens gabarits réutilisables `test.yml`, `build.yml` et `release.yml` (`workflow_call`) ne sont pas invoqués.
 
 ---
 

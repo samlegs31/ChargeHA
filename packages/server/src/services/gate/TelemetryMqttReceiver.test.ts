@@ -351,4 +351,97 @@ describe("TelemetryMqttReceiver & Fleet Telemetry signal parser", () => {
       update: { energyAddedKwh: 12.35 },
     });
   });
+
+  it("does not block subsequent MQTT PUBACKs while a slow async onSignal handler runs", async () => {
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const handled: string[] = [];
+
+    const receiver = new TelemetryMqttReceiver({
+      hostname: "127.0.0.1",
+      port: 0,
+      topicBase: "evsolar",
+      username: "fleet",
+      password: "secret",
+      logger: new Logger("MqttNonBlockTest", "error"),
+      onSignal: async (ev) => {
+        if (ev.type === "gear" && ev.gear === "D") {
+          await firstGate;
+        }
+        handled.push(ev.type);
+      },
+    });
+
+    const port = receiver.start();
+    try {
+      const conn = await Deno.connect({ hostname: "127.0.0.1", port });
+      await conn.write(buildConnectPacket("fleet-1", "fleet", "secret"));
+      const connAck = new Uint8Array(4);
+      await conn.read(connAck);
+      expect(Array.from(connAck)).toEqual([0x20, 0x02, 0x00, 0x00]);
+
+      // Packet 1 triggers slow async onSignal (simulating a 3s DoorBird HTTP call)
+      await conn.write(
+        buildPublishQos1Packet(
+          "evsolar/5YJ3E1EA1PF000001/v/Gear",
+          JSON.stringify("ShiftStateD"),
+          1,
+        ),
+      );
+      const pubAck1 = new Uint8Array(4);
+      await conn.read(pubAck1);
+      expect(Array.from(pubAck1)).toEqual([0x40, 0x02, 0x00, 1]);
+
+      // Packet 2 arrives immediately while packet 1's onSignal is still blocked -> PUBACK must arrive immediately!
+      const startMs = Date.now();
+      await conn.write(
+        buildPublishQos1Packet(
+          "evsolar/5YJ3E1EA1PF000001/v/VehicleSpeed",
+          JSON.stringify(25),
+          2,
+        ),
+      );
+      const pubAck2 = new Uint8Array(4);
+      await conn.read(pubAck2);
+      const elapsedMs = Date.now() - startMs;
+      expect(Array.from(pubAck2)).toEqual([0x40, 0x02, 0x00, 2]);
+      expect(elapsedMs).toBeLessThan(200);
+
+      releaseFirst();
+      await conn.write(new Uint8Array([0xe0, 0x00]));
+      conn.close();
+    } finally {
+      await receiver.stop();
+    }
+    expect(handled).toEqual(["gear", "speed"]);
+  });
+
+  it("closes idle silent TCP connections automatically once idleTimeoutMs expires", async () => {
+    const receiver = new TelemetryMqttReceiver({
+      hostname: "127.0.0.1",
+      port: 0,
+      topicBase: "evsolar",
+      idleTimeoutMs: 60,
+      logger: new Logger("MqttIdleTest", "error"),
+      onSignal: () => {},
+    });
+
+    const port = receiver.start();
+    try {
+      const conn = await Deno.connect({ hostname: "127.0.0.1", port });
+      const buf = new Uint8Array(16);
+      // Do not send CONNECT; server must close the socket promptly after idleTimeoutMs
+      const n = await conn.read(buf).catch(() => null);
+      expect(n).toBeNull();
+      try {
+        conn.close();
+      } catch {
+        // Already closed
+      }
+    } finally {
+      await receiver.stop();
+    }
+  });
 });

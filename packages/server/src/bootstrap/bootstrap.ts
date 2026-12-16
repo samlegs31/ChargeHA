@@ -729,5 +729,6 @@ function extractClientIp(req: Request, rateLimiter: RateLimiter): string {
     req.headers,
     remoteIp,
     isTrustedProxyIp(remoteIp),
+    isTrustedProxyIp,
   );
 }

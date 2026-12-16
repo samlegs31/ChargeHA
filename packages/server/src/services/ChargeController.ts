@@ -1197,15 +1197,6 @@ export class ChargeController {
       s.vehicleId === null;
   }
 
-  private isActiveBlockout(
-    s: ScheduleRow,
-    now: Date,
-    timezone: string,
-  ): boolean {
-    return s.scheduleType === "blockout" && s.enabled &&
-      isScheduleActiveNow(s, now, timezone);
-  }
-
   private async loadConfig(): Promise<ControllerConfig> {
     const [
       charging,

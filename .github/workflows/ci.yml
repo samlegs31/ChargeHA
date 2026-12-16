@@ -1,4 +1,4 @@
-name: Current version integrity
+name: Candidate & preserved UI integrity
 on:
   push:
     branches: [main]
@@ -8,10 +8,17 @@ on:
 permissions:
   contents: read
 jobs:
-  verify-current:
-    name: Verify current version
+  verify-candidate-integrity:
+    name: Verify candidate & preserved UI
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - run: python3 scripts/verify-current.py
-      - run: bash -n scripts/load-current-image.sh
+      - name: Verify candidate fingerprints and preserved frontend
+        run: python3 validation/candidate.py verify
+      - name: Verify preserved baseline delta allowlist
+        run: python3 validation/verify-preserved.py
+      - name: Run integrity and drift unit tests
+        run: python3 -m unittest discover -s validation -p 'test_*.py' -v
+      - name: Syntax-check emergency image loader
+        run: bash -n scripts/load-current-image.sh

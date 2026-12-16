@@ -81,6 +81,8 @@ export type ChangeModeInput =
   });
 
 export class AuthService {
+  private dummyPasswordHashPromise: Promise<string> | null = null;
+
   constructor(
     private db: AppDatabase,
     private encryptionKey: string | null,
@@ -161,6 +163,9 @@ export class AuthService {
   async login(username: string, password: string): Promise<string> {
     const user = await this.db.getLocalUser(username);
     if (!user) {
+      const dummyHash = await (this.dummyPasswordHashPromise ??= this
+        .hashPassword("evsolar-dummy-timing-guard-password"));
+      await this.verifyPassword(password, dummyHash);
       this.logger.warn("Login failed: invalid credentials");
       throw new Error("Invalid credentials");
     }

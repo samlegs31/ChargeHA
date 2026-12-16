@@ -454,5 +454,69 @@ describe("Overseer", () => {
       expect(safetyTrips).toHaveLength(1);
       expect(safetyTrips[0].vehicleId).toBe("VIN2");
     });
+
+    it("recovers an expired pause for an idle (12m cached) or sleeping offline Tesla confirmed stopped post-trip", async () => {
+      const nowMs = Date.now();
+      const tripIso = new Date(nowMs - 15 * 60_000).toISOString();
+      const tripSqlite = tripIso.replace("T", " ").replace(/\.\d+Z$/, "");
+      let mockOnline = true;
+      let mockUpdatedAt = new Date(nowMs - 12 * 60_000).toISOString();
+
+      const customOverseer = new Overseer(db, eventEmitter, testLogger, {
+        getState: () =>
+          Promise.resolve(
+            makeState({
+              isCharging: false,
+              isOnline: mockOnline,
+              lastUpdated: mockUpdatedAt,
+            }),
+          ),
+        stopCharging: () => Promise.resolve({ success: true }),
+      });
+
+      try {
+        await db.setConfig("oscillation_paused", "true");
+        await db.setConfig("oscillation_trip_at", tripSqlite);
+        await db.setPluginConfig(
+          "runtime.oscillation_by_vehicle",
+          JSON.stringify({
+            VIN1: {
+              paused: true,
+              tripAt: tripSqlite,
+              vehicleName: "Car 1",
+            },
+          }),
+        );
+
+        // 12-minute-old post-trip stopped snapshot (normal idle cache) -> recovers
+        await testable(customOverseer).check();
+        expect(await db.getConfig("oscillation_paused")).toBe("false");
+
+        // Re-pause 3 hours ago; car went offline/asleep 2 hours ago after confirming stop -> recovers
+        const oldTripSqlite = new Date(nowMs - 3 * 60 * 60_000)
+          .toISOString()
+          .replace("T", " ")
+          .replace(/\.\d+Z$/, "");
+        mockOnline = false;
+        mockUpdatedAt = new Date(nowMs - 2 * 60 * 60_000).toISOString();
+        await db.setConfig("oscillation_paused", "true");
+        await db.setConfig("oscillation_trip_at", oldTripSqlite);
+        await db.setPluginConfig(
+          "runtime.oscillation_by_vehicle",
+          JSON.stringify({
+            VIN1: {
+              paused: true,
+              tripAt: oldTripSqlite,
+              vehicleName: "Car 1",
+            },
+          }),
+        );
+
+        await testable(customOverseer).check();
+        expect(await db.getConfig("oscillation_paused")).toBe("false");
+      } finally {
+        customOverseer.stop();
+      }
+    });
   });
 });

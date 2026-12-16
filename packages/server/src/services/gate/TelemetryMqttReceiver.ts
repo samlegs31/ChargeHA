@@ -60,6 +60,9 @@ export type TelemetrySignalEvent =
 const MILES_TO_KM = 1.609344;
 const MAX_PACKET_PAYLOAD_BYTES = 65_536;
 const MAX_CONCURRENT_CONNECTIONS = 8;
+const CONNECT_HANDSHAKE_TIMEOUT_MS = 15_000;
+const MIN_KEEPALIVE_TIMEOUT_MS = 30_000;
+const DEFAULT_IDLE_TIMEOUT_MS = 180_000;
 
 /**
  * Normalize Tesla Fleet Telemetry `Gear` / `ShiftState` values across firmware
@@ -468,6 +471,8 @@ export interface TelemetryMqttReceiverOptions {
   topicBase?: string;
   username?: string;
   password?: string;
+  /** Optional override for per-connection read idle timeout (ms), useful for tests. */
+  idleTimeoutMs?: number;
   logger: Logger;
   onSignal: (event: TelemetrySignalEvent) => void | Promise<void>;
 }
@@ -481,6 +486,7 @@ export class TelemetryMqttReceiver {
   private listener: Deno.TcpListener | null = null;
   private readonly activeConns = new Set<Deno.Conn>();
   private acceptLoopPromise: Promise<void> | null = null;
+  private signalQueue: Promise<void> = Promise.resolve();
   private stopping = false;
   private readonly topicBase: string;
 
@@ -535,6 +541,7 @@ export class TelemetryMqttReceiver {
       await this.acceptLoopPromise.catch(() => {});
       this.acceptLoopPromise = null;
     }
+    await this.signalQueue;
   }
 
   private async acceptLoop(listener: Deno.TcpListener): Promise<void> {
@@ -578,13 +585,25 @@ export class TelemetryMqttReceiver {
     let buffer: Uint8Array = new Uint8Array(0);
     const readChunk = new Uint8Array(4096);
     let authenticated = false;
+    let connIdleTimeoutMs = this.opts.idleTimeoutMs ??
+      CONNECT_HANDSHAKE_TIMEOUT_MS;
 
     while (!this.stopping) {
       let n: number | null;
+      let idleTimer: ReturnType<typeof setTimeout> | null = null;
       try {
+        idleTimer = setTimeout(() => {
+          try {
+            conn.close();
+          } catch {
+            // Ignore close errors on idle timeout
+          }
+        }, connIdleTimeoutMs);
         n = await conn.read(readChunk);
       } catch {
         return;
+      } finally {
+        if (idleTimer !== null) clearTimeout(idleTimer);
       }
       if (n === null || n === 0) return;
 
@@ -657,6 +676,15 @@ export class TelemetryMqttReceiver {
           (v) => {
             authenticated = v;
           },
+          (keepAliveSec) => {
+            connIdleTimeoutMs = this.opts.idleTimeoutMs ??
+              (keepAliveSec > 0
+                ? Math.max(
+                  MIN_KEEPALIVE_TIMEOUT_MS,
+                  Math.round(keepAliveSec * 1500),
+                )
+                : DEFAULT_IDLE_TIMEOUT_MS);
+          },
         );
         if (!keepOpen) return;
       }
@@ -670,6 +698,7 @@ export class TelemetryMqttReceiver {
     body: Uint8Array,
     isAuthenticated: () => boolean,
     setAuthenticated: (val: boolean) => void,
+    onKeepAlive: (keepAliveSec: number) => void,
   ): Promise<boolean> {
     // 1 = CONNECT
     if (packetType === 1) {
@@ -681,6 +710,7 @@ export class TelemetryMqttReceiver {
       let offset = proto.nextOffset;
       if (offset + 4 > body.length) return false;
       const connectFlags = body[offset + 1];
+      const keepAliveSec = (body[offset + 2] << 8) | body[offset + 3];
       offset += 4; // protocol level (1) + connect flags (1) + keepalive (2)
 
       const clientId = readMqttString(body, offset);
@@ -726,6 +756,7 @@ export class TelemetryMqttReceiver {
       }
 
       setAuthenticated(true);
+      onKeepAlive(keepAliveSec);
       // CONNACK 0x00 = Connection Accepted
       await this.writeAll(conn, new Uint8Array([0x20, 0x02, 0x00, 0x00]));
       return true;
@@ -772,11 +803,13 @@ export class TelemetryMqttReceiver {
         this.topicBase,
       );
       if (signal) {
-        try {
-          await this.opts.onSignal(signal);
-        } catch (err) {
-          this.opts.logger.error("Error handling telemetry signal:", err);
-        }
+        this.signalQueue = this.signalQueue
+          .then(async () => {
+            await this.opts.onSignal(signal);
+          })
+          .catch((err) => {
+            this.opts.logger.error("Error handling telemetry signal:", err);
+          });
       }
       return true;
     }

@@ -871,8 +871,8 @@ describe("TeslaVehicleMiddleware", () => {
       expect(
         middleware.applyTelemetryUpdate({
           receivedAtMs: Date.now(),
-          latitude: 43.5131,
-          longitude: 1.6920,
+          latitude: 45.0001,
+          longitude: 2.0001,
         }),
       ).toBeNull();
       expect(middleware.getCachedState()).toBeNull();
@@ -894,7 +894,7 @@ describe("TeslaVehicleMiddleware", () => {
       expect(ready?.isCharging).toBe(false);
       expect(ready?.batteryLevel).toBe(70);
       expect(ready?.chargeLimit).toBe(80);
-      expect(ready?.latitude).toBe(43.5131);
+      expect(ready?.latitude).toBe(45.0001);
     });
 
     it("defers automatic charge_start without REST calls while Fleet Telemetry reports NoPower", async () => {

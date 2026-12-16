@@ -496,8 +496,8 @@ describe("TeslaAdapter", () => {
             state: "online",
             charge_state: MOCK_VEHICLE_DATA.response.charge_state,
             drive_state: {
-              latitude: 43.5131,
-              longitude: 1.6920,
+              latitude: 45.0001,
+              longitude: 2.0001,
               shift_state: "P",
               speed: null,
               heading: 120,
@@ -515,7 +515,7 @@ describe("TeslaAdapter", () => {
       expect(entry.payload).not.toContain("huge_blob");
       const parsed = JSON.parse(entry.payload);
       expect(parsed.response.response.charge_state.battery_level).toBe(72);
-      expect(parsed.response.response.drive_state.latitude).toBe(43.5131);
+      expect(parsed.response.response.drive_state.latitude).toBe(45.0001);
     });
 
     it("handles non-JSON error responses cleanly without double-reading the body", async () => {

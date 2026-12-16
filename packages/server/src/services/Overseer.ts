@@ -10,6 +10,10 @@ const CHECK_INTERVAL_MS = 60_000;
 const WINDOW_MINUTES = 60;
 const MAX_TRANSITIONS = 3;
 const RECOVERY_DELAY_MS = 5 * 60_000;
+// Covers 20m idle REST cache + 5m recovery window for a stopped online Tesla.
+const MAX_ONLINE_STOP_CONFIRM_AGE_MS = 25 * 60_000;
+// A sleeping/offline Tesla cannot charge; accept post-trip stop confirmation up to 24h.
+const MAX_OFFLINE_STOP_CONFIRM_AGE_MS = 24 * 60 * 60_000;
 
 export const OSCILLATION_BY_VEHICLE_KEY = "runtime.oscillation_by_vehicle";
 
@@ -258,8 +262,11 @@ export class Overseer {
       if (!state || state.isCharging) continue;
       const telemetryAt = Date.parse(state.lastUpdated);
       const age = Date.now() - telemetryAt;
+      const maxAgeMs = state.isOnline
+        ? MAX_ONLINE_STOP_CONFIRM_AGE_MS
+        : MAX_OFFLINE_STOP_CONFIRM_AGE_MS;
       if (
-        !Number.isFinite(age) || age < 0 || age > 90_000 ||
+        !Number.isFinite(age) || age < 0 || age > maxAgeMs ||
         telemetryAt < timestamp
       ) continue;
 

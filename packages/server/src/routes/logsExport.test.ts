@@ -25,7 +25,7 @@ describe("GET /api/logs/export", () => {
     try {
       await db.init();
       await db.upsertVehicle({
-        id: "LRW3E7EK9PC819094",
+        id: "5YJ3E1EA1PF000001",
         name: "F.R.I.D.A.Y.",
         adapterType: "tesla",
         priority: 1,
@@ -36,7 +36,7 @@ describe("GET /api/logs/export", () => {
       await db.setConfig("amp_debounce_settle_seconds", "15");
       await db.setConfig(
         "vehicle_solar_current_limits",
-        JSON.stringify({ LRW3E7EK9PC819094: 22 }),
+        JSON.stringify({ "5YJ3E1EA1PF000001": 22 }),
       );
       await db.setConfig("home_latitude", "48.8566");
       await db.setConfig("home_longitude", "2.3522");
@@ -46,7 +46,7 @@ describe("GET /api/logs/export", () => {
       );
 
       await db.logs.insertControllerLogEntries([{
-        vehicleId: "LRW3E7EK9PC819094",
+        vehicleId: "5YJ3E1EA1PF000001",
         vehicleName: "F.R.I.D.A.Y.",
         mode: "auto",
         inputsJson: JSON.stringify({
@@ -76,7 +76,7 @@ describe("GET /api/logs/export", () => {
           { check: "solar_allocation", result: "22A" },
         ]),
         action: "adjust_amps",
-        actionDetail: "Solar tracking at 22A for LRW3E7EK9PC819094",
+        actionDetail: "Solar tracking at 22A for 5YJ3E1EA1PF000001",
         targetAmps: 22,
         traceId: "trace-1",
       }]);
@@ -94,7 +94,7 @@ describe("GET /api/logs/export", () => {
       });
 
       await db.logs.insertVehiclePollLog({
-        vehicleId: "LRW3E7EK9PC819094",
+        vehicleId: "5YJ3E1EA1PF000001",
         vehicleName: "F.R.I.D.A.Y.",
         isOnline: true,
         isPluggedIn: true,
@@ -111,7 +111,7 @@ describe("GET /api/logs/export", () => {
       });
 
       const logger = new Logger("ChargeController", "info");
-      logger.info("Set amps 22A on LRW3E7EK9PC819094");
+      logger.info("Set amps 22A on 5YJ3E1EA1PF000001");
 
       const app = new Hono();
       app.route("/api/logs", createLogsExportRoutes(db));
@@ -130,10 +130,10 @@ describe("GET /api/logs/export", () => {
       expect(body).toContain("home_location_configured=true");
       expect(body).toContain("charging_enabled=true");
       expect(body).toContain("amp_debounce_settle_seconds=15");
-      expect(body).toContain("F.R.I.D.A.Y. (...819094)");
-      expect(body).toContain("Set amps 22A on ...819094");
+      expect(body).toContain("F.R.I.D.A.Y. (...000001)");
+      expect(body).toContain("Set amps 22A on ...000001");
       expect(body).toContain("solar=5200W grid=-1100W home=900W batSoc=88%");
-      expect(body).toContain("Solar tracking at 22A for ...819094");
+      expect(body).toContain("Solar tracking at 22A for ...000001");
       expect(body).toContain("Bearer [REDACTED]");
       expect(body).toContain('"refresh_token":"[REDACTED]"');
 
@@ -144,7 +144,7 @@ describe("GET /api/logs/export", () => {
       expect(body).not.toContain("secret-refresh-tok");
       expect(body).not.toContain("48.8566");
       expect(body).not.toContain("2.3522");
-      expect(body).not.toContain("LRW3E7EK9PC819094");
+      expect(body).not.toContain("5YJ3E1EA1PF000001");
     } finally {
       db.close();
     }

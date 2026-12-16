@@ -327,6 +327,12 @@ export class VehicleManager {
     this.plugTrackers.delete(id);
     this.vehicleErrors.delete(id);
     this.fetchErrors.delete(id);
+    this.commandQueues.delete(id);
+    this.stopGeneration.delete(id);
+    this.queuedCommandsByVehicle.delete(id);
+    this.activeCommandVehicles.delete(id);
+    this.commandBackoff.delete(id);
+    this.lastEmittedUpdatedAt.delete(id);
     this.logger.info(`Vehicle removed: ${id}`);
   }
 
@@ -371,10 +377,15 @@ export class VehicleManager {
         this.eventEmitter.emit("vehicle_update", state);
       }
 
-      // A cached response is not evidence that a failed telemetry fetch
-      // recovered. Keep the safety signal until a newer snapshot arrives.
+      // A cached response for an online/charging car is not evidence that a
+      // failed telemetry fetch recovered. However, if requestState() resolved
+      // without throwing and reports the vehicle offline/asleep and not
+      // charging, the live /vehicles probe succeeded and no wake is needed.
       const stored = this.vehicleErrors.get(vehicleId);
-      if (state.lastUpdated !== previousUpdatedAt) {
+      if (
+        state.lastUpdated !== previousUpdatedAt ||
+        (!state.isOnline && !state.isCharging)
+      ) {
         this.fetchErrors.delete(vehicleId);
         if (stored?.source === "fetch") this.clearVehicleError(vehicleId);
       }
@@ -563,17 +574,25 @@ export class VehicleManager {
     }
 
     try {
+      const latestState = await this.getState(vehicleId);
+      const callerTs = Date.parse(state.lastUpdated);
+      const latestTs = latestState ? Date.parse(latestState.lastUpdated) : NaN;
+      const effectiveState = latestState && Number.isFinite(latestTs) &&
+          (!Number.isFinite(callerTs) || latestTs > callerTs)
+        ? latestState
+        : state;
+
       const permitted = await this.powerGuard.limit(
-        state,
-        Math.max(state.chargeAmpsMin, Math.round(amps)),
+        effectiveState,
+        Math.max(effectiveState.chargeAmpsMin, Math.round(amps)),
         {
           allowUnavailableEnergy: ctx.origin === "controller:schedule" ||
             ctx.origin.startsWith("controller:schedule:"),
         },
       );
-      if (permitted < state.chargeAmpsMin) {
-        if (state.isCharging) {
-          await this.stopChargingGuarded(vehicleId, ctx, state, {
+      if (permitted < effectiveState.chargeAmpsMin) {
+        if (effectiveState.isCharging) {
+          await this.stopChargingGuarded(vehicleId, ctx, effectiveState, {
             force: true,
           });
         }
@@ -585,11 +604,11 @@ export class VehicleManager {
       }
       const clampedAmps = permitted;
 
-      const actualAmps = state.chargeAmpsActual;
+      const actualAmps = effectiveState.chargeAmpsActual;
       const measuredAmpsAvailable = actualAmps !== undefined && actualAmps > 0;
       const measuredAmpsMismatch = measuredAmpsAvailable &&
         actualAmps !== clampedAmps;
-      const ampsChanged = state.chargeAmps !== clampedAmps ||
+      const ampsChanged = effectiveState.chargeAmps !== clampedAmps ||
         measuredAmpsMismatch;
 
       // Set amps first (whether or not currently charging)
@@ -606,7 +625,7 @@ export class VehicleManager {
       }
 
       // Start charging if not already
-      if (!state.isCharging) {
+      if (!effectiveState.isCharging) {
         const ok = await entry.middleware.startCharging(
           { ...ctx, origin: `${ctx.origin}:start` },
         );

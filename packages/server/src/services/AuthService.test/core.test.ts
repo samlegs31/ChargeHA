@@ -319,7 +319,7 @@ describe("AuthService", () => {
       expect(expiredCleaned).toBe(true);
     });
 
-    it("throws on unknown username (no user enumeration)", async () => {
+    it("throws on unknown username (no user enumeration) and still verifies password", async () => {
       mockDb = createMockDb({
         getLocalUser: () => Promise.resolve(null),
       });
@@ -332,9 +332,17 @@ describe("AuthService", () => {
         new RateLimiter(),
       );
 
+      let verifyCalls = 0;
+      const origVerify = service.verifyPassword.bind(service);
+      service.verifyPassword = async (password: string, hash: string) => {
+        verifyCalls++;
+        return await origVerify(password, hash);
+      };
+
       await expect(service.login("nobody", "password")).rejects.toThrow(
         "Invalid credentials",
       );
+      expect(verifyCalls).toBe(1);
     });
 
     it("throws on wrong password (no user enumeration)", async () => {

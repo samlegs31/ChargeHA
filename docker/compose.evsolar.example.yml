@@ -1,0 +1,70 @@
+# Sanitized reference Docker Compose stack for E.V. Solar on Raspberry Pi (ARM64).
+# Copy privately on the target host and supply real image tags, local secrets,
+# and companion configs (`gate.env`, `evsolar-telemetry` config & certs).
+# Never commit real credentials, VINs, LAN IPs, or TLS private keys.
+
+services:
+  chargeha:
+    image: evsolar:ci-current
+    container_name: chargeha
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 400m
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - /path/to/private/gate.env
+    environment:
+      - TZ=Europe/Paris
+      - ENCRYPTION_KEY_FILE=/run/secrets/evsolar_encryption_key
+    volumes:
+      - chargeha-data:/app/data
+      - /path/to/private/encryption_key:/run/secrets/evsolar_encryption_key:ro
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    networks:
+      - evsolar_default
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  evsolar-telemetry:
+    image: tesla/fleet-telemetry:evsolar-pinned
+    container_name: evsolar-telemetry
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 100
+    mem_limit: 96m
+    ports:
+      - "127.0.0.1:8444:8443"
+    volumes:
+      - /path/to/private/evsolar-telemetry:/config:ro
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    networks:
+      - evsolar_default
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+volumes:
+  chargeha-data:
+    external: true
+
+networks:
+  evsolar_default:
+    driver: bridge
