@@ -1,3 +1,451 @@
+/* ==========================================================================
+   E.V. Solar 2.0 — Visual Refinement Layer & Mobile Ergonomics
+   Loaded last from index.html. Preserves 100% of existing JS logic,
+   original E.V. Solar light/dark logos, 3 charging modes, and 3D Tesla PNGs.
+   ========================================================================== */
+
+:root,
+.radix-themes {
+  /* Harmonized calm Apple/Tesla energy palette (no harsh violet/neon) */
+  --ev-accent: #0d9488;
+  --ev-accent-strong: #0f766e;
+  --ev-accent-soft: color-mix(in srgb, var(--ev-accent) 11%, transparent);
+
+  --color-solar: #e89408;
+  --color-solar-bg: rgba(232, 148, 8, 0.12);
+  --color-battery: #059669;
+  --color-battery-home: #059669;
+  --color-battery-car: #10b981;
+  --color-battery-grid: #047857;
+  --color-battery-bg: rgba(5, 150, 105, 0.12);
+  --color-home: #0284c7;
+  --color-home-bg: rgba(2, 132, 199, 0.11);
+  --color-grid-export: #10b981;
+  --color-grid-export-bg: rgba(16, 185, 129, 0.12);
+  --color-grid-import: #dc2626;
+  --color-grid-import-bg: rgba(220, 38, 38, 0.10);
+  --color-solar-car: #f59e0b;
+  --color-grid-car: #0284c7;
+  --color-charging: #10b981;
+  --color-charging-bg: rgba(16, 185, 129, 0.12);
+
+  /* Consistent modern geometry & elevation */
+  --ev-radius-card: 24px;
+  --ev-radius-control: 14px;
+  --ev-radius-pill: 999px;
+  --ev-surface: var(--color-panel-solid);
+  --ev-surface-muted: color-mix(in srgb, var(--gray-a2) 78%, var(--color-panel-solid));
+  --ev-border: var(--gray-a4);
+  --ev-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 10px 28px rgba(0, 0, 0, 0.055);
+  --ev-shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.03), 0 4px 14px rgba(0, 0, 0, 0.04);
+  --ev-transition-fast: 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  --ev-transition-medium: 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.radix-themes.dark,
+.radix-themes.dark-theme {
+  --ev-accent: #14b8a6;
+  --ev-accent-strong: #2dd4bf;
+  --color-solar: #f59e0b;
+  --color-battery: #34d399;
+  --color-battery-home: #34d399;
+  --color-battery-car: #34d399;
+  --color-home: #38bdf8;
+  --color-grid-export: #34d399;
+  --color-grid-import: #f87171;
+  --color-solar-car: #f59e0b;
+  --color-grid-car: #38bdf8;
+  --ev-border: var(--gray-a4);
+  --ev-shadow-card: 0 2px 6px rgba(0, 0, 0, 0.28), 0 14px 34px rgba(0, 0, 0, 0.32);
+  --ev-shadow-soft: 0 2px 8px rgba(0, 0, 0, 0.22);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ev-accent: #14b8a6;
+    --ev-accent-strong: #2dd4bf;
+    --color-solar: #f59e0b;
+    --color-battery: #34d399;
+    --color-battery-home: #34d399;
+    --color-battery-car: #34d399;
+    --color-home: #38bdf8;
+    --color-grid-export: #34d399;
+    --color-grid-import: #f87171;
+    --color-solar-car: #f59e0b;
+    --color-grid-car: #38bdf8;
+  }
+}
+
+/* Global typography & calm canvas rhythm */
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.ev-app {
+  background: var(--gray-2, var(--color-background));
+}
+
+.ev-app ._main_q8is1_86 {
+  max-width: 960px;
+  padding: 22px 24px 36px;
+}
+
+.ev-app ._footer_q8is1_94 {
+  max-width: 960px;
+}
+
+/* Crisp frosted header — preserves exact original logo markup and blend */
+.ev-app ._header_q8is1_24 {
+  padding: 12px 24px;
+  gap: 18px;
+  border-bottom: 1px solid var(--gray-a4);
+  background: color-mix(in srgb, var(--color-panel-solid) 86%, transparent);
+  backdrop-filter: blur(20px) saturate(1.25);
+  -webkit-backdrop-filter: blur(20px) saturate(1.25);
+}
+
+/* Modern segmented pill desktop navigation */
+.ev-app .ev-desktop-navigation,
+.ev-app ._nav_q8is1_2 {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  margin-inline: auto;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 16px;
+  border: 1px solid var(--gray-a4);
+  background: var(--gray-a2);
+}
+
+.ev-app ._navLink_q8is1_2,
+.ev-app ._navLinkActive_q8is1_3 {
+  padding: 7px 15px;
+  border-radius: 12px;
+  font-size: 0.86rem;
+  font-weight: 560;
+  letter-spacing: -0.01em;
+  transition: background-color var(--ev-transition-fast), color var(--ev-transition-fast), box-shadow var(--ev-transition-fast);
+}
+
+.ev-app ._navLink_q8is1_2:hover {
+  background: var(--gray-a3);
+  color: var(--gray-12);
+}
+
+.ev-app ._navLinkActive_q8is1_3 {
+  background: var(--color-panel-solid);
+  color: var(--gray-12);
+  font-weight: 640;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 4px 12px rgba(0, 0, 0, 0.05);
+}
+
+/* Subtle clean cards across Dashboard */
+.ev-app ._dashboard_9803n_1 {
+  gap: 18px;
+}
+
+.ev-app ._shell_pgtqh_1 {
+  padding: 20px 20px 22px;
+  border: 1px solid var(--ev-border);
+  border-radius: var(--ev-radius-card);
+  background: var(--ev-surface);
+  box-shadow: var(--ev-shadow-card);
+}
+
+.ev-app ._flowEyebrow_pgtqh_24 {
+  font-size: 0.72rem;
+  font-weight: 640;
+  letter-spacing: 0.04em;
+  color: var(--gray-10);
+}
+
+.ev-app ._flowSummary_pgtqh_33 {
+  font-size: 1.15rem;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  color: var(--gray-12);
+}
+
+.ev-app ._liveSignal_pgtqh_41 {
+  min-height: 30px;
+  padding: 4px 11px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  border: 1px solid var(--gray-a4);
+  background: var(--gray-a2);
+}
+
+.ev-app ._vehicleNode_pgtqh_98 {
+  border-radius: 18px;
+  border: 1px solid var(--gray-a4);
+  background: var(--gray-a2);
+  box-shadow: none;
+}
+
+.ev-app ._nodeValue_pgtqh_444,
+.ev-app ._vehicleValue_pgtqh_161 {
+  font-weight: 680;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Secondary energy metric cards */
+.ev-app ._card_bzpfz_1 {
+  border-radius: 20px;
+  border: 1px solid var(--ev-border);
+  background: var(--ev-surface);
+  box-shadow: var(--ev-shadow-soft);
+}
+
+/* Hero Tesla Vehicle Cards */
+.ev-app ._card_6rh39_1,
+.ev-app ._card_6rh39_1[data-status] {
+  padding: 24px;
+  border: 1px solid var(--ev-border);
+  border-radius: var(--ev-radius-card);
+  background: var(--ev-surface);
+  box-shadow: var(--ev-shadow-card);
+}
+
+.ev-app ._vehicleName_6rh39_30 {
+  font-weight: 680;
+  letter-spacing: -0.035em;
+}
+
+.ev-app ._activeMode_6rh39_46 {
+  border-color: var(--gray-a4);
+  background: var(--gray-a2);
+  color: var(--gray-12);
+}
+
+.ev-app ._activeMode_6rh39_46[data-mode="auto"] {
+  border-color: color-mix(in srgb, var(--ev-accent) 26%, transparent);
+  background: var(--ev-accent-soft);
+  color: var(--ev-accent-strong);
+}
+
+.ev-app ._activeMode_6rh39_46[data-mode="vacation"] {
+  border-color: color-mix(in srgb, var(--color-solar) 28%, transparent);
+  background: var(--color-solar-bg);
+  color: var(--amber-11);
+}
+
+.ev-app ._activeMode_6rh39_46[data-mode="stop"] {
+  border-color: color-mix(in srgb, var(--color-grid-import) 26%, transparent);
+  background: var(--color-grid-import-bg);
+  color: var(--red-11);
+}
+
+/* Unified calm status banner */
+.ev-app ._status_6rh39_88 {
+  border-radius: 16px;
+  padding: 12px 14px;
+  margin-bottom: 16px;
+}
+
+.ev-app ._card_6rh39_1[data-status] ._status_6rh39_88 {
+  border: 1px solid color-mix(in srgb, var(--status-color) 18%, var(--gray-a4));
+  background: color-mix(in srgb, var(--status-color) 6%, var(--gray-a2));
+  padding: 12px 14px;
+  border-radius: 16px;
+}
+
+.ev-app ._batteryPercent_6rh39_178 {
+  font-weight: 660;
+  letter-spacing: -0.05em;
+  font-variant-numeric: tabular-nums;
+}
+
+.ev-app ._batteryBar_6rh39_188 {
+  height: 10px;
+  background: var(--gray-a3);
+}
+
+/* Sleek 3-mode segmented picker (Arrêt | Solaire + Heures creuses | Solaire pur) */
+.ev-app ._modeGrid_6rh39_346 {
+  gap: 5px;
+  padding: 5px;
+  border: 1px solid var(--gray-a4);
+  border-radius: 18px;
+  background: var(--gray-a2);
+}
+
+.ev-app ._modeButton_6rh39_356 {
+  min-height: 46px;
+  border-radius: 13px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--gray-11);
+  transition: background-color var(--ev-transition-fast), color var(--ev-transition-fast), box-shadow var(--ev-transition-fast), transform var(--ev-transition-fast);
+}
+
+.ev-app ._modeButton_6rh39_356[data-active="true"] {
+  background: var(--color-panel-solid);
+  color: var(--ev-accent-strong);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 4px 12px rgba(0, 0, 0, 0.06);
+}
+
+.ev-app ._modeButton_6rh39_356[data-mode="vacation"][data-active="true"] {
+  color: var(--amber-11);
+}
+
+.ev-app ._modeButton_6rh39_356[data-mode="stop"][data-active="true"] {
+  color: var(--red-11);
+}
+
+/* Secondary vehicle cards & asleep state */
+.ev-app ._secondaryVehicle_q4jgw_3,
+.ev-app ._asleepCard_q4jgw_188,
+.ev-app ._loadingCard_q4jgw_250,
+.ev-app ._messageCard_q4jgw_257 {
+  border-radius: 22px;
+  border: 1px solid var(--ev-border);
+  background: var(--ev-surface);
+  box-shadow: var(--ev-shadow-soft);
+}
+
+/* Forecast panel */
+.ev-app ._panel_1e9nr_1,
+.ev-app ._statusPanel_1e9nr_2 {
+  border-radius: 18px;
+  border: 1px solid color-mix(in srgb, var(--color-solar) 20%, var(--gray-a4));
+  background: color-mix(in srgb, var(--color-solar) 5%, var(--gray-a2));
+}
+
+.ev-app ._scheduleRow_1e9nr_103 {
+  border-radius: 13px;
+  background: var(--color-panel-solid);
+  border: 1px solid var(--gray-a4);
+}
+
+/* DoorBird Gate control card */
+.ev-app [data-testid="gate-control-card"] {
+  border-radius: 22px;
+  border: 1px solid var(--ev-border);
+  background: var(--ev-surface);
+  box-shadow: var(--ev-shadow-soft);
+  padding: 18px 20px;
+}
+
+.ev-app [data-testid="gate-manual-open-button"] {
+  border-radius: 12px;
+  font-weight: 600;
+  min-height: 40px;
+  padding-inline: 15px;
+}
+
+/* Schedules page polish */
+.ev-app ._page_zjtpy_1 {
+  gap: 20px;
+}
+
+.ev-app ._card_5m01a_1,
+.ev-app ._card_mr3rj_1,
+.ev-app ._infoCard_zjtpy_70 {
+  border-radius: 20px;
+  border: 1px solid var(--ev-border);
+  background: var(--ev-surface);
+  box-shadow: var(--ev-shadow-soft);
+  border-left-width: 3px;
+}
+
+.ev-app ._disclaimer_zjtpy_19 {
+  border-radius: 14px;
+  border: 1px solid var(--amber-a5);
+  border-left: 3px solid var(--amber-9);
+}
+
+.ev-app ._dayButton_pbiag_12 {
+  border-radius: 10px;
+  font-weight: 600;
+}
+
+.ev-app ._dayButton_pbiag_12[data-selected="true"] {
+  background: var(--ev-accent);
+  border-color: var(--ev-accent);
+}
+
+/* Stats page polish */
+.ev-app ._stats_2mudd_1 {
+  gap: 16px;
+}
+
+.ev-app ._periodToggle_2mudd_28 {
+  border-radius: 16px;
+  border: 1px solid var(--gray-a4);
+  background: var(--gray-a2);
+  padding: 4px;
+}
+
+.ev-app ._chargingOverview_2mudd_80 {
+  border-radius: var(--ev-radius-card);
+  border: 1px solid var(--ev-border);
+  background:
+    radial-gradient(circle at 6% 12%, color-mix(in srgb, var(--color-solar) 12%, transparent), transparent 45%),
+    var(--ev-surface);
+  box-shadow: var(--ev-shadow-card);
+}
+
+.ev-app ._sourceSummary_2mudd_163,
+.ev-app ._secondarySummary_2mudd_172,
+.ev-app ._costSummary_2mudd_173,
+.ev-app ._chartCard_2mudd_267,
+.ev-app ._breakdownCard_2mudd_339 {
+  border-radius: 20px;
+  border: 1px solid var(--ev-border);
+  background: var(--ev-surface);
+  box-shadow: var(--ev-shadow-soft);
+}
+
+.ev-app ._heroValue_2mudd_124,
+.ev-app ._totalValue_2mudd_154,
+.ev-app ._sourceValue_2mudd_205,
+.ev-app ._compactValue_2mudd_246 {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Settings page polish */
+.ev-app ._settings_1lt5q_1 {
+  gap: 20px;
+}
+
+.ev-app ._menu_1lt5q_34 {
+  gap: 10px;
+}
+
+.ev-app ._menuButton_1lt5q_40 {
+  min-height: 108px;
+  border-radius: 20px;
+  border: 1px solid var(--ev-border);
+  background: var(--ev-surface);
+  box-shadow: var(--ev-shadow-soft);
+  transition: border-color var(--ev-transition-fast), background-color var(--ev-transition-fast), box-shadow var(--ev-transition-fast), transform var(--ev-transition-fast);
+}
+
+.ev-app ._menuButton_1lt5q_40:hover {
+  border-color: var(--gray-a7);
+  transform: translateY(-1px);
+}
+
+.ev-app ._menuButton_1lt5q_40[aria-pressed="true"] {
+  border-color: var(--ev-accent);
+  background: var(--ev-accent-soft);
+  box-shadow: none;
+}
+
+.ev-app ._menuButton_1lt5q_40[aria-pressed="true"] ._menuIcon_1lt5q_76 {
+  color: var(--ev-accent-strong);
+  background: color-mix(in srgb, var(--ev-accent) 16%, transparent);
+}
+
+.ev-app .rt-Card {
+  border-radius: 20px;
+}
+
+/* Existing preserved mobile ergonomics, summary cards & bilingual controls */
 .ev-app > .ev-navigation {
   display: none;
 }
@@ -24,13 +472,13 @@
   outline-offset: 3px;
 }
 .ev-charge-summary {
-  --ev-status-ink: var(--cyan-11);
+  --ev-status-ink: var(--ev-accent-strong);
   display: grid;
   gap: 7px;
   padding: 16px;
   margin-block: 4px 14px;
   min-width: 0;
-  border: 1px solid var(--gray-a5);
+  border: 1px solid var(--gray-a4);
   border-radius: 18px;
   background: var(--gray-a2);
   color: var(--gray-12);
@@ -69,16 +517,16 @@
   background: var(--gray-a3);
 }
 .ev-charge-summary-detail {
-  font-size: .8rem;
+  font-size: 0.8rem;
   line-height: 1.5;
   color: var(--gray-11);
 }
 .ev-charge-summary-age {
   display: block;
-  border-top: 1px solid var(--gray-a5);
+  border-top: 1px solid var(--gray-a4);
   margin-top: 3px;
   padding-top: 10px;
-  font-size: .75rem;
+  font-size: 0.75rem;
   line-height: 1.5;
   color: var(--gray-11);
 }
@@ -86,6 +534,7 @@
   color: var(--amber-11);
   border-color: var(--amber-a5);
 }
+
 @media (max-width: 900px) {
   html {
     scroll-padding-bottom: calc(7rem + env(safe-area-inset-bottom, 0px));
@@ -100,7 +549,7 @@
   .ev-app ._header_q8is1_24 {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
-    background: var(--color-background);
+    background: var(--color-panel-solid);
     flex-wrap: nowrap;
     padding: calc(8px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 8px max(16px, env(safe-area-inset-left, 0px));
   }
@@ -117,10 +566,10 @@
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 4px;
     padding: 6px;
-    border: 1px solid var(--gray-a5);
-    border-radius: 25px;
-    background: var(--color-background);
-    box-shadow: 0 6px 28px #001e3924, inset 0 1px 0 var(--white-a7);
+    border: 1px solid var(--gray-a4);
+    border-radius: 26px;
+    background: var(--color-panel-solid);
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.14), inset 0 1px 0 var(--white-a6);
     isolation: isolate;
   }
   .ev-app .ev-navigation button {
@@ -133,25 +582,25 @@
     min-height: 58px;
     padding: 7px 2px;
     border: 0;
-    border-radius: 19px;
+    border-radius: 20px;
     font: inherit;
-    font-size: .72rem;
-    font-weight: 550;
+    font-size: 0.72rem;
+    font-weight: 560;
     line-height: 1.2;
     white-space: normal;
     overflow-wrap: anywhere;
     color: var(--gray-11);
     background: transparent;
     touch-action: manipulation;
+    transition: background-color var(--ev-transition-fast), color var(--ev-transition-fast);
   }
   .ev-app .ev-navigation button[aria-current="page"] {
-    color: var(--cyan-11);
-    background: var(--cyan-a3);
-    box-shadow: inset 0 1px 0 var(--white-a7);
-    font-weight: 700;
+    color: var(--ev-accent-strong);
+    background: var(--ev-accent-soft);
+    font-weight: 680;
   }
   .ev-app .ev-navigation button:focus-visible {
-    outline: 2px solid var(--cyan-9);
+    outline: 2px solid var(--ev-accent);
     outline-offset: 1px;
   }
   .ev-app .ev-tab-icon {
@@ -161,8 +610,14 @@
   .ev-app ._main_q8is1_86,
   .ev-app ._footer_q8is1_94 {
     min-width: 0;
-    padding-left: max(10px, env(safe-area-inset-left, 0px));
-    padding-right: max(10px, env(safe-area-inset-right, 0px));
+    padding-left: max(12px, env(safe-area-inset-left, 0px));
+    padding-right: max(12px, env(safe-area-inset-right, 0px));
+  }
+  .ev-app ._shell_pgtqh_1,
+  .ev-app ._card_6rh39_1,
+  .ev-app ._card_6rh39_1[data-status] {
+    padding: 18px 14px;
+    border-radius: 22px;
   }
   .ev-app ._modeButton_6rh39_356 {
     padding-inline: 5px;
@@ -174,14 +629,14 @@
   }
   @supports ((backdrop-filter: blur(20px)) or (-webkit-backdrop-filter: blur(20px))) {
     .ev-app .ev-navigation {
-      background: color-mix(in srgb, var(--color-background) 88%, transparent);
+      background: color-mix(in srgb, var(--color-panel-solid) 86%, transparent);
       backdrop-filter: blur(22px) saturate(1.3);
       -webkit-backdrop-filter: blur(22px) saturate(1.3);
     }
   }
   @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
     .ev-app .ev-navigation {
-      background: var(--color-background);
+      background: var(--color-panel-solid);
       backdrop-filter: none;
       -webkit-backdrop-filter: none;
     }
@@ -210,7 +665,7 @@
   gap: 2px;
   padding: 2px;
   border-radius: 14px;
-  border: 1px solid var(--gray-a6);
+  border: 1px solid var(--gray-a4);
   background: var(--gray-a2);
   flex-shrink: 0;
 }
@@ -229,19 +684,19 @@
   border-radius: 11px;
   cursor: pointer;
   touch-action: manipulation;
-  transition: background-color 140ms ease, color 140ms ease;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
 .ev-lang-btn:hover {
   color: var(--gray-12);
   background: var(--gray-a3);
 }
 .ev-lang-btn[data-active="true"] {
-  background: var(--accent-9);
-  color: var(--accent-contrast, #fff);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+  background: var(--color-panel-solid);
+  color: var(--gray-12);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
 }
 .ev-lang-btn:focus-visible {
-  outline: 2px solid var(--accent-9);
+  outline: 2px solid var(--ev-accent);
   outline-offset: 2px;
 }
 
@@ -256,19 +711,20 @@
 .ev-settings-guide-banner {
   display: grid;
   gap: 10px;
-  padding: 14px 16px;
-  border-radius: 14px;
-  border: 1px solid var(--cyan-a6);
-  background: var(--cyan-a2);
+  padding: 15px 17px;
+  border-radius: 18px;
+  border: 1px solid var(--gray-a4);
+  background: var(--ev-surface);
   color: var(--gray-12);
+  box-shadow: var(--ev-shadow-soft);
 }
 .ev-settings-guide-title {
   display: flex;
   align-items: center;
   gap: 8px;
   font-size: 0.92rem;
-  font-weight: 700;
-  color: var(--cyan-11);
+  font-weight: 660;
+  color: var(--ev-accent-strong);
 }
 .ev-settings-guide-grid {
   display: grid;
@@ -276,9 +732,9 @@
   gap: 8px;
 }
 .ev-settings-guide-pill {
-  padding: 9px 11px;
-  border-radius: 10px;
-  background: var(--color-panel-solid);
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--gray-a2);
   border: 1px solid var(--gray-a4);
   font-size: 0.78rem;
   line-height: 1.45;
@@ -305,46 +761,46 @@
   font-size: 0.72rem;
   font-weight: 600;
   line-height: 1.5;
-  border: 1px solid var(--gray-a5);
-  background: var(--gray-a3);
+  border: 1px solid var(--gray-a4);
+  background: var(--gray-a2);
   color: var(--gray-11);
 }
 .ev-scope-badge[data-tone="all"] {
-  border-color: var(--cyan-a6);
-  background: var(--cyan-a3);
-  color: var(--cyan-11);
+  border-color: color-mix(in srgb, var(--ev-accent) 24%, transparent);
+  background: var(--ev-accent-soft);
+  color: var(--ev-accent-strong);
 }
 .ev-scope-badge[data-tone="solar"] {
-  border-color: var(--amber-a6);
-  background: var(--amber-a3);
+  border-color: var(--amber-a5);
+  background: var(--amber-a2);
   color: var(--amber-11);
 }
 .ev-scope-badge[data-tone="safety"] {
-  border-color: var(--blue-a6);
-  background: var(--blue-a3);
+  border-color: var(--blue-a5);
+  background: var(--blue-a2);
   color: var(--blue-11);
 }
 .ev-scope-badge[data-tone="optional"] {
-  border-color: var(--teal-a6);
-  background: var(--teal-a3);
+  border-color: var(--teal-a5);
+  background: var(--teal-a2);
   color: var(--teal-11);
 }
 .ev-scope-badge[data-tone="expert"] {
-  border-color: var(--purple-a6, var(--gray-a6));
-  background: var(--purple-a3, var(--gray-a3));
-  color: var(--purple-11, var(--gray-11));
+  border-color: var(--gray-a5);
+  background: var(--gray-a3);
+  color: var(--gray-11);
 }
 .ev-scope-badge[data-tone="readonly"] {
-  border-color: var(--gray-a6);
-  background: var(--gray-a3);
+  border-color: var(--gray-a5);
+  background: var(--gray-a2);
   color: var(--gray-11);
 }
 
 .ev-setting-guide {
   margin-top: 8px;
-  padding: 9px 11px;
-  border-radius: 10px;
-  border-left: 3px solid var(--cyan-8);
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--gray-a4);
   background: var(--gray-a2);
   font-size: 0.8rem;
   line-height: 1.5;
@@ -367,8 +823,8 @@
 .ev-setting-warn {
   margin-top: 6px;
   padding: 9px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--amber-a6);
+  border-radius: 12px;
+  border: 1px solid var(--amber-a5);
   border-left: 3px solid var(--amber-9);
   background: var(--amber-a2);
   color: var(--amber-11);
@@ -408,3 +864,12 @@
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .ev-app ._navLink_q8is1_2,
+  .ev-app ._navLinkActive_q8is1_3,
+  .ev-app ._modeButton_6rh39_356,
+  .ev-app ._menuButton_1lt5q_40,
+  .ev-app .ev-navigation button {
+    transition: none;
+  }
+}

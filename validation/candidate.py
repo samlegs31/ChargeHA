@@ -21,7 +21,7 @@ APPROVED_UI = {
     "packages/server/dist/assets/WizardRouter-BG7hMVUZ.js": "04c58099734977b5498bc7848376796d0e45b748830da218c6d7983119f68a6f",
     "packages/server/dist/assets/WizardShell-lO30GDsB.js": "c47fe1e81e1ad859ce05e0c409177736e538f39cbc81802d39faed58b51869ad",
     "packages/server/dist/assets/componentRegistry-bNm8U2v7.js": "2fafb0dc5e547a10fe5344198e0deddf705e2c2a7b7ddfb6ec0be33afc7b340c",
-    "packages/server/dist/assets/evsolar-mobile.css": "378409d8952187c0fcba23b53265eb3f67212267699538804dd0051047988780",
+    "packages/server/dist/assets/evsolar-mobile.css": "ef0da1fb3ecb563713041e27758b7eab9151e3f095c93d15fadd1af0bac87fad",
     "packages/server/dist/assets/index-CQx0j9kn.js": "2795ded3aa9e6e51f05979e2478b68786e3c14de57ebc82072f5ffc26f16aefd",
     "packages/server/dist/assets/timezones-BqtDy1tG.js": "bb521992c52d5f1ca7a3703763fe9e4ed8c4458974b1a0b8df025387f89f2810",
     "packages/server/dist/assets/vehicleColor-BKShnRyA.js": "29da4f3897b3f1ac3bd2927f53762b1777fb624fddc0d6ec09c56d4d1358d94b",
